@@ -1,160 +1,211 @@
 # IP.MD File Format Specifications (v0.1)
 
 ## Overview
-Inside a project, each device is described once in its own `.md` file. IP.MD will draw different views from the same data.
+Inside a project, each device is described once in its own `.md` file. IP.MD draws different views from the same data.
 
-| View | Display |  Definitions |
+Everything is plain Markdown: **headings**, **lists**, and **tables**. Links between devices are normal `[[wikilinks]]`.
+
+| View | Display | Built from |
 | :---: | :---: | :---: |
-| Physical | Racks, devices by rack unit, cables between physical ports | folders, `rack_unit`, `links`  |
-| Logical | Network/VLAN zones, devices and their services, allowed traffic between zones   | `networks`, `interfaces`, `services`, `rules`  |
+| Physical | Racks, devices by rack unit, cables between physical ports | folders, `rack`, `## Links` |
+| Logical | Network/VLAN zones, devices and their services, allowed traffic between zones | `## Networks`, `## Interfaces`, `## Services`, `## Rules` |
 
-Commands: `ipmd watch homelab --view physical`/`--view /logical`
+Commands: `ipmd watch homelab --view physical` / `--view logical`
 
-## Project Layout 
+## Project Layout
 ```
 homelab/                    # project root folder
-|――ipmd.yaml                # project settings & network definitions (i.e. VLANs)
+|――_index.md                # project settings & network definitions (i.e. VLANs)
 |――rack1/                   # top level folder defines racks
-|   |――_rack.md             # _index.md is the rack describer
+|   |――_index.md            # describes the rack
 |   |――router.md            # .md files are device definitions
-|   |――switch.md        
+|   |――switch.md
 |   |――proxmox1.md
 |   |――proxmox1/            # folders with the same name as a device define its insides
-|       |――vm-ntp.md        # .md files inside a device folder defines virtual machines or containers
-|       |――vm-dns.md        
-|――_closet/                 # _ defines a special folder for unracked devices like modems, clients, cloud, etc.
-|   |――_index.md            # _index.md is the group describer
-|   |――isp-modem.md    
+|       |――vm-ntp.md        # .md files inside a device folder define virtual machines or containers
+|       |――vm-dns.md
+|――_closet/                 # _ defines a group for unracked devices like modems, clients, cloud, etc.
+|   |――_index.md            # describes the group
+|   |――isp-modem.md
 |――_clients/
 |   |――laptop.md
 ```
 
 **Layout Specifications**
-1. Top level folders are racks. Folder names starting with `_` are for unracked devices.
-2. Each `.md` file is one device. It's name without `.md` is its ID.
-3. A folder named after a device id holds any VMs or containers. Any file inside the folder implies it runs on the device ID. (i.e. `proxmox1.md` and `proxmox1/`).
-4. A file named `_index.md` describes the folder it is placed in (rack or unracked group). It does not represent a device.
-5. All ID's must be unique.
+1. Top level folders are racks. Folder names starting with `_` are groups of unracked devices.
+2. Each `.md` file is one device. Its name without `.md` is its ID.
+3. A folder named after a device ID holds its VMs or containers. Any file inside the folder runs on that device (i.e. `proxmox1.md` and `proxmox1/`).
+4. A file named `_index.md` describes the folder it is placed in (project root, rack, or group). It does not represent a device.
+5. All IDs must be unique.
 6. `README.md` and any non-`.md` file is ignored.
 
-## Networks (`ipmd.yaml`)
-Networks are defined in `ipmd.yaml`. They are referenced by their `id`. 
+## How a file is read
+Every file follows the same pattern:
 
+```markdown
+# Display Name            ← H1 heading = the name
+
+- type: server            ← properties: a bullet list of "key: value" right under the H1
+- rack: 10
+- height: 2
+
+## Interfaces             ← known H2 sections hold data, written as tables or lists
+| name | network | ip |
+| --- | --- | --- |
+| eno1 | servers | 10.0.20.11 |
+
+## Notes                  ← any other heading (or text) is free notes
+Anything you like.
 ```
-name: Homelab
-networks:
-    - id: mgmt
-      name: Management
-      vlan: 10
-      subnet: 10.0.10.0/24
-    - id: servers
-      vlan: 20
-      subnet: 10.0.20.0
-    - id: iot
-      vlan: 30
-      subnet: 10.0.30.0/24
-    - id: wan
-      name: Internet
-```   
 
-| Fields | Required |  View | Definition |
+**Rules for reading**
+1. **Name**: the first `# H1` heading. If there is none, the name is the ID.
+2. **Properties**: the first bullet list after the H1, one `key: value` per line. Keys are case-insensitive, and `**bold**` keys are allowed (`- **type:** server`).
+3. **Sections**: these H2 headings are data (case-insensitive): `## Interfaces`, `## Links`, `## Services`, `## Rules`, and `## Networks` (project `_index.md` only).
+4. **Tables**: the header row names the columns. Columns can be in any order, and unknown columns are kept for extensions. Empty cells mean "not set".
+5. **Lists in a cell**: separate values with commas (`80, 443`).
+6. **References**: other devices can be written as `switch` or `[[switch]]`. Both mean the same thing, and the brackets make them clickable in Obsidian. Don't use `[[switch|alias]]` inside tables, because the `|` breaks the table.
+7. **Everything else** (paragraphs, other headings, images) is free notes and is ignored by the renderer in v0.1.
+
+## Project settings & Networks (root `_index.md`)
+Networks are defined once in the project's root `_index.md` and referenced by their `id`.
+
+```markdown
+# Homelab
+
+- direction: down
+
+## Networks
+| id | name | vlan | subnet | color |
+| --- | --- | --- | --- | --- |
+| mgmt | Management | 10 | 10.0.10.0/24 | |
+| servers | Servers | 20 | 10.0.20.0/24 | |
+| iot | IoT | 30 | 10.0.30.0/24 | orange |
+| wan | Internet | | | |
+```
+
+| Column | Required | View | Definition |
 | :---: | :---: | :---: | :---: |
 | `id` | yes | logical | Referenced by devices and rules |
 | `name` | no | logical | Display name |
-| `vlan` | no | logical | Vlan tag |
-| `subnet` | no | logical | CIDR subnet |
-| `color` | no | logical | Zone color in diagram |
+| `vlan` | no | logical | VLAN tag |
+| `subnet` | no | logical | CIDR subnet. IP.MD warns if a device IP is outside it |
+| `color` | no | logical | Zone color in the diagram |
+
+Project properties: `direction` (`down` or `right`, layout direction), `default policy` (`deny` default, or `allow`. See Traffic Rules).
 
 ## Device file
-Markdown with a YAML frontmatter notated by `---`. Body is for free notes and will have future additions.
 
-```
----
-type: server
-name: Proxmox 01
-rack_unit: 10
-height: 2
-interfaces:
-  - name: eno1
-    network: servers
-    ip: 10.0.20.11
-  - name: ipmi
-    network: mgmt
-    ip: 10.0.0.11
-links:
-  - to: switch
-    port: eno1
-    to_port: port2
-    label: 10G
-services:
-  - name: proxmox-ui
-    port: 8006
-    protocol: https
----
-Primary Proxmox hypervisor
-```
+```markdown
+# Proxmox 01
 
-| Fields | Required |  View | Definition |
-| :---: | :---: | :---: | :---: |
-| `type` | yes | both | `router`, `firewall`, `switch`, `server`, `nas`, `ap`, `vm`, `container`, `pdu`, `patch-panel`, `other` |
-| `name` | no | both | Display name. Defaults as the `id` |
-| `id` | no | both | Overrides the default file-name `id` |
-| `rack_unit` | no | physical | Occupying unit on the rack from the bottom U position |
-| `height` | no | physical | Height in rack units |
-| `links` | no | physical | Cables to other devices | 
-| `interfaces` | no | logical | Networks that the device sits on | 
-| `ip` | no | logical | ip address for the interface | 
-| `services` | no | logical | What the device is running | 
-| `rules` | no | logical | traffic rules, placed typically on router/firewall | 
-| `tags` | no | both | Free labels |
-
-Devices can also be written in shorthand if it does not use multiple interfaces:
-```
-ip: 10.0.20.10
-network: servers
-```
-
- ## Links (physical connections)
-
- Write each link once on either end, IP.MD will treat it as two way.
-
-```
-links:
-  - to: switch          # required: id of the other device
-    port: eno1          # optional: port on THIS device
-    to_port: port2      # optional: port on the OTHER device
-    label: 10G          # optional: text on the line
-    type: ethernet      # optional: ethernet (default), fiber, wifi, vpn
-    vlans: [10, 20]     # optional: VLANs carried (trunk). Shown as a label in physical view.
-```
+- type: server
+- rack: 10
+- height: 2
 
 ## Interfaces
+| name | network | ip |
+| --- | --- | --- |
+| eno1 | servers | 10.0.20.11 |
+| ipmi | mgmt | 10.0.10.11 |
 
-```
-interfaces:
-  - name: eno1          # optional label
-    network: servers    # required: network id from ipmd.yaml
-    ip: 10.0.20.11      # optional; "dhcp" allowed
-```
-Shorthand: `links: [switch, router]`
+## Links
+| to | port | to port | label |
+| --- | --- | --- | --- |
+| [[switch]] | eno1 | port2 | 10G |
 
 ## Services
-A service is defined as something running on a device (DNS, NTP, web apps, etc.)
+| name | app | port |
+| --- | --- | --- |
+| proxmox-ui | https | 8006 |
 
-#### Small Services
-Small services can be written inline on a host's frontmatter. 
-
+## Notes
+Primary Proxmox hypervisor.
 ```
-services:
-    - name: pihole      # unique service name to the device
-      app: dns          # common services like dns, http, https, smb, nfs, ssh and so on
-      port: 53          # number, or list [80, 443]
-      protocol: udp     # tcp or udp
-      url: http://10.0.20.10/admin
+
+**Properties**
+| Property | Required | View | Definition |
+| :---: | :---: | :---: | :---: |
+| `type` | yes | both | `router`, `firewall`, `switch`, `server`, `nas`, `ap`, `vm`, `container`, `service`, `pdu`, `patch-panel`, `other` |
+| `id` | no | both | Overrides the default file-name ID |
+| `rack` | no | physical | Bottom rack unit the device sits in (1 = bottom) |
+| `height` | no | physical | Height in rack units (U). Default 1 |
+| `ip` | no | logical | Shorthand for a single interface (see below) |
+| `network` | no | logical | Goes with `ip`: the network of that single interface |
+| `tags` | no | both | Free labels, comma separated |
+
+The display name comes from the `# H1`, so there is no `name` property.
+
+**Shorthand** for devices on one network. Use properties instead of an `## Interfaces` table:
+```markdown
+# Pi-hole
+
+- type: vm
+- ip: 10.0.20.10
+- network: servers
+```
+If `network` is left out, IP.MD picks the network whose subnet contains the IP. Using both `ip` and `## Interfaces` on one device is an error.
+
+## Interfaces
+Which networks a device sits on.
+
+```markdown
+## Interfaces
+| name | network | ip |
+| --- | --- | --- |
+| eno1 | servers | 10.0.20.11 |
+| ipmi | mgmt | dhcp |
+```
+
+| Column | Required | Definition |
+| :---: | :---: | :---: |
+| `name` | no | Interface label |
+| `network` | yes | Network `id` from the root `_index.md` |
+| `ip` | no | IP address, or `dhcp` |
+
+## Links (physical connections)
+Write each link once, on either end. IP.MD treats it as two-way.
+
+```markdown
+## Links
+| to | port | to port | label | type | vlans |
+| --- | --- | --- | --- | --- | --- |
+| [[switch]] | eno1 | port2 | 10G | ethernet | 10, 20 |
+| [[nas]] | eno2 | eth1 | 10G direct | | |
+```
+
+| Column | Required | Definition |
+| :---: | :---: | :---: |
+| `to` | yes | The other device |
+| `port` | no | Port on THIS device |
+| `to port` | no | Port on the OTHER device |
+| `label` | no | Text on the line |
+| `type` | no | `ethernet` (default), `fiber`, `wifi`, `vpn` |
+| `vlans` | no | VLANs carried (trunk), shown as a label in the physical view |
+
+**Shorthand**: when you don't need ports, use a plain list:
+```markdown
+## Links
+- [[switch]]
+- [[router]]
+```
+
+## Services
+A service is something running on a device (DNS, NTP, web apps, etc.).
+
+#### Small services
+Written as a table on the host:
+
+```markdown
+## Services
+| name | app | port | protocol | url | depends on | expose |
+| --- | --- | --- | --- | --- | --- | --- |
+| pihole | dns | | | http://10.0.20.10/admin | | |
+| reverse-proxy | https | | | | [[plex]] | wan |
 ```
 
 #### Big services
-Large services can be written in their own `.md` file, defined with `type: service` inside a host folder. 
+Large services get their own `.md` file with `type: service`, inside the host's folder:
 
 ```
 |――proxmox1/
@@ -163,91 +214,97 @@ Large services can be written in their own `.md` file, defined with `type: servi
 |       |――plex.md    # service file
 ```
 
-```
----
-type: service
-app: http
-port: 32400                   # not http's usual 80, so it's written out for override
-depends_on: [nas/smb, traefik] # for services from other devices do <device_id>/<service_name>. [ ] for lists
----
-Plex server for streaming
-```
+```markdown
+# Plex
 
-#### Fields for Services
-| Fields | Required |  View | Definition |
+- type: service
+- app: http
+- port: 32400
+- depends on: nas/smb, [[pihole]]
+
+## Notes
+Plex server for streaming.
+```
+Here `port` is written out because Plex doesn't use http's usual 80.
+
+#### Service fields (table columns, or properties in a service file)
+| Field | Required | View | Definition |
 | :---: | :---: | :---: | :---: |
-| `name` | inline: yes / file: no | logical | Unique to the host. Defaults to file name |
-| `port` | no | logical | Number or list: `[80, 443]` |
-| `app` | no | logical | Autofills port and protocol, and sets a label | 
+| `name` | table: yes / file: no | logical | Unique on the host. A service file uses its `# H1` / file name |
+| `app` | no | logical | Common app (`dns`, `http`, `https`, `smb`, `nfs`, `ssh`...). Sets the label and fills in `port`/`protocol` |
+| `port` | no | logical | Number or list: `80, 443` |
 | `protocol` | no | logical | `tcp` or `udp` |
-| `url` | no | logical | Preview link | 
-| `expose` | no | logical | Network the service is reachable from, like `wan` for internet exposed applications | 
-| `deponds_on` | no | logical | Services required for this service |
+| `url` | no | logical | Preview link |
+| `expose` | no | logical | Network the service is reachable from, like `wan` for internet-exposed apps |
+| `depends on` | no | logical | Services this one needs. `device/service` for a table service, or `[[file]]` / the name for a service file |
 
+**Referencing services**: a service in a table is `device/service` (`nas/smb`). A service file can be referenced by its name (`pihole`) or as a wikilink (`[[plex]]`). A bare name works if it is unique in the project.
 
-#### Default services
-Well-known default services that IP.MD recognizes.
+#### Default apps
+Well-known apps IP.MD recognizes. Anything written explicitly overrides these.
 
-| `app` | Port |  Protocol |
+| `app` | Port | Protocol |
 | :---: | :---: | :---: |
 | `http` | 80 | tcp |
 | `https` | 443 | tcp |
 | `dns` | 53 | tcp + udp |
 | `ssh` | 22 | tcp |
 | `smb` | 445 | tcp |
-| `dhcp` | 67 | udp | 
+| `dhcp` | 67 | udp |
 | `nfs` | 2049 | tcp + udp |
-
+| `wireguard` | 51820 | udp |
 
 ## Traffic Rules
-Rules describe allowed traffic, usually written on the router/firewall device that enforces them. 
+Rules describe allowed traffic, usually written on the router/firewall device that enforces them.
 
-```
-rules:
-  - from: iot               # network id, device id, or device/service
-    to: vm-dns/pihole
-    port: 53
-    protocol: udp
-    action: allow           # allow (default) | deny
-    note: IoT may only use DNS
-  - from: servers
-    to: wan
-    action: allow
+```markdown
+## Rules
+| from | to | app | port | protocol | action | note |
+| --- | --- | --- | --- | --- | --- | --- |
+| iot | vm-dns/pihole | dns | | | allow | IoT may only use DNS |
+| servers | wan | | | | | |
+| wan | vm-media/reverse-proxy | https | | | | Port-forward |
 ```
 
- - Rules are all one way
- - Deny rules override allow rules in traffic descriptions
- - Exclusion of `port` or `protocol` implies any
- - Exclusion of `action` implies allow
+- Rules are all one way (`from` starts the connection; replies are implied).
+- Traffic between different networks is **denied by default** unless a rule allows it. Traffic within one network is always allowed. (Project property `default policy: allow` changes this.)
+- Deny rules override allow rules.
+- An empty `port` / `protocol` means any.
+- An empty `action` means allow.
+- `app` fills in `port` and `protocol` from the default apps table.
 
-| Fields | Required |  View | Definition |
+| Column | Required | View | Definition |
 | :---: | :---: | :---: | :---: |
-| `from` | yes | logical | From traffic |
-| `to` | yes | logical | To traffic |
-| `port` | no | logical | Traffic port | 
-| `protocol` | no | logical | Traffic protocol `tcp` or `udp`
-| `action` | no | logical | `allow` or `deny` | 
-| `app` | no | logical | IP.MD default service |
-| `note` | no | logical | Label/note for rule | 
+| `from` | yes | logical | Source: network ID, device ID, or `device/service` |
+| `to` | yes | logical | Destination: same kinds as `from` |
+| `app` | no | logical | Default app, fills in `port`/`protocol` |
+| `port` | no | logical | Traffic port(s) |
+| `protocol` | no | logical | `tcp` or `udp` |
+| `action` | no | logical | `allow` or `deny` |
+| `note` | no | logical | Label/note for the rule |
 
-## `_index.md`
+## `_index.md` in racks and groups
 #### Rack
+```markdown
+# Main Rack
+
+- height: 42
+- location: Storage Room
+
+Notes about the rack go here (power circuit, UPS...).
 ```
----
-name: Main Rack
-height: 42          #total U
-location: Storage Room
----
+`height` is the total rack units (default 42).
+
+#### Group (unracked)
+```markdown
+# Network Closet
+
+- location: Network Room
 ```
 
-#### Group (Un-racked)
-```
----
-name: Network closet
-location: Network Room
----
-```
+Without an `_index.md`, a rack or group is named after its folder (without the `_`).
+
 
 ## Scope
-- v0.1: Parse everything (logical and physical elements), render physical view
-- v0.2: Render logical view
+- v0.1: Parse everything (logical and physical elements), render the physical view
+- v0.2: Render the logical view
