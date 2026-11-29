@@ -1,9 +1,9 @@
 # IP.MD File Format Specifications (v0.1)
 
 ## Overview
-Inside a project, each device is described once in its own `.md` file. IP.MD draws different views from the same data.
+Inside a project, each device is described once in its own `.md` file. IP.MD draws a physical and logical view from the same data.
 
-Everything is plain Markdown: **headings**, **lists**, and **tables**. Links between devices are normal `[[wikilinks]]`.
+Everything is in Markdown. 
 
 | View | Display | Built from |
 | :---: | :---: | :---: |
