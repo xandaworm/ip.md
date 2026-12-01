@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ip.md · {{.Dir}}</title>
+<style>
+  :root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; background: #f1f5f9; color: #0f172a; }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px 16px; background: #fff; border-bottom: 1px solid #e2e8f0;
+  }
+  header strong { font-size: 15px; }
+  header code { color: #475569; font-size: 13px; }
+  a { color: #2563eb; font-size: 13px; }
+  #zoom { display: flex; align-items: center; gap: 4px; margin-left: 8px; }
+  #zoom button {
+    min-width: 30px; height: 28px; padding: 0 8px;
+    border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #0f172a;
+    font: 13px system-ui, sans-serif; cursor: pointer;
+  }
+  #zoom button:hover { background: #f1f5f9; }
+  #pct { min-width: 46px; text-align: center; font-size: 13px; color: #475569; font-variant-numeric: tabular-nums; }
+  #status { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 13px; color: #475569; }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; }
+  #dot.live { background: #22c55e; }
+  #dot.error { background: #ef4444; }
+  #error {
+    display: none; margin: 12px 16px 0; padding: 12px 14px;
+    background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px;
+    color: #991b1b; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
+  }
+  #viewport { position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; }
+  #viewport.dragging { cursor: grabbing; }
+  #stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #stage svg { display: block; background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgb(15 23 42 / 0.12); }
+  #stage.stale svg { opacity: 0.5; }
+  #hint {
+    position: absolute; right: 12px; bottom: 10px;
+    font-size: 12px; color: #64748b; background: rgb(255 255 255 / 0.85);
+    padding: 4px 8px; border-radius: 6px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<header>
+  <strong>ip.md</strong>
+  <code>{{.Dir}}</code>
+  <a href="/diagram.svg" download="diagram.svg">Download SVG</a>
+  <span id="zoom">
+    <button id="out" title="Zoom out (-)">−</button>
+    <span id="pct">100%</span>
+    <button id="in" title="Zoom in (+)">+</button>
+    <button id="fit" title="Fit to screen (0)">Fit</button>
+    <button id="actual" title="Actual size (1)">100%</button>
+  </span>
+  <span id="status"><span id="dot"></span><span id="label">connecting…</span></span>
+</header>
+<div id="error"></div>
+<div id="viewport">
+  <div id="stage"></div>
+  <div id="hint">scroll to zoom · drag to pan · 0 to fit</div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const viewport = $("viewport"), stage = $("stage"), pct = $("pct");
+
+  // ---- pan & zoom -------------------------------------------------------
+  const MIN = 0.05, MAX = 4, PAD = 24;
+  let view = { x: 0, y: 0, s: 1 };
+  let fitMode = true; // stay fitted across live updates until the user moves
+  let size = { w: 0, h: 0 };
+
+  function apply() {
+    stage.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+    pct.textContent = Math.round(view.s * 100) + "%";
+  }
+
+  function fit() {
+    if (!size.w) return;
+    const vw = viewport.clientWidth - PAD * 2, vh = viewport.clientHeight - PAD * 2;
+    const s = Math.min(1, vw / size.w, vh / size.h); // never blow up small diagrams
+    view = {
+      s: Math.max(MIN, s),
+      x: (viewport.clientWidth - size.w * s) / 2,
+      y: (viewport.clientHeight - size.h * s) / 2,
+    };
+    fitMode = true;
+    apply();
+  }
+
+  // Zoom by factor k keeping the point (px, py) in the viewport still.
+  function zoomAt(k, px, py) {
+    const s = Math.min(MAX, Math.max(MIN, view.s * k));
+    k = s / view.s;
+    view.x = px - (px - view.x) * k;
+    view.y = py - (py - view.y) * k;
+    view.s = s;
+    fitMode = false;
+    apply();
+  }
+  const zoomCenter = (k) => zoomAt(k, viewport.clientWidth / 2, viewport.clientHeight / 2);
+
+  viewport.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = viewport.getBoundingClientRect();
+    // Trackpad pinch arrives as ctrl+wheel with small deltas; scale it up.
+    const d = e.ctrlKey ? e.deltaY * 8 : e.deltaY;
+    zoomAt(Math.exp(-d * 0.0015), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+
+  let drag = null;
+  viewport.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+    viewport.setPointerCapture(e.pointerId);
+    viewport.classList.add("dragging");
+  });
+  viewport.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    view.x = drag.vx + (e.clientX - drag.x);
+    view.y = drag.vy + (e.clientY - drag.y);
+    fitMode = false;
+    apply();
+  });
+  const endDrag = () => { drag = null; viewport.classList.remove("dragging"); };
+  viewport.addEventListener("pointerup", endDrag);
+  viewport.addEventListener("pointercancel", endDrag);
+
+  viewport.addEventListener("dblclick", (e) => {
+    const r = viewport.getBoundingClientRect();
+    zoomAt(e.shiftKey ? 0.5 : 2, e.clientX - r.left, e.clientY - r.top);
+  });
+
+  $("in").onclick = () => zoomCenter(1.25);
+  $("out").onclick = () => zoomCenter(0.8);
+  $("fit").onclick = fit;
+  $("actual").onclick = () => zoomCenter(1 / view.s);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "+" || e.key === "=") zoomCenter(1.25);
+    else if (e.key === "-" || e.key === "_") zoomCenter(0.8);
+    else if (e.key === "0") fit();
+    else if (e.key === "1") zoomCenter(1 / view.s);
+  });
+
+  window.addEventListener("resize", () => { if (fitMode) fit(); });
+
+  // ---- live updates -----------------------------------------------------
+  const dot = $("dot"), label = $("label"), errorBox = $("error");
+
+  function setStatus(kind, text) {
+    dot.className = kind;
+    label.textContent = text;
+  }
+
+  function showSVG(markup) {
+    stage.innerHTML = markup;
+    const svg = stage.querySelector("svg");
+    if (!svg) return;
+    const w = parseFloat(svg.getAttribute("width")), h = parseFloat(svg.getAttribute("height"));
+    const first = !size.w;
+    size = { w, h };
+    if (first || fitMode) fit(); // keep the user's zoom if they've moved
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch("/diagram", { cache: "no-store" });
+      const st = await res.json();
+      if (st.svg) showSVG(st.svg);
+      if (st.error) {
+        errorBox.textContent = st.error;
+        errorBox.style.display = "block";
+        stage.classList.add("stale");
+        setStatus("error", "fix the errors to update");
+      } else {
+        errorBox.style.display = "none";
+        stage.classList.remove("stale");
+        setStatus("live", "live · updated " + new Date().toLocaleTimeString());
+      }
+      if (fitMode) fit(); // error box may have changed the viewport height
+    } catch (e) {
+      setStatus("error", "server stopped");
+    }
+  }
+
+  refresh(); // first paint, without waiting for the event stream
+  const events = new EventSource("/events");
+  events.onmessage = refresh;
+  events.onopen = refresh; // also catches up after a reconnect
+  events.onerror = () => setStatus("error", "reconnecting…");
+</script>
+</body>
+</html>
