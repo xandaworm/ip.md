@@ -10,7 +10,7 @@ Everything is in Markdown.
 | Physical | Racks, devices by rack unit, cables between physical ports | folders, `rack`, `## Links` |
 | Logical | Network/VLAN zones, devices and their services, allowed traffic between zones | `## Networks`, `## Interfaces`, `## Services`, `## Rules` |
 
-Commands: `ipmd watch homelab --view physical` / `--view logical`
+Commands: `ipmd watch homelab --view physical` (the default). `--view logical` is planned for v0.2 and returns an error in v0.1.
 
 ## Project Layout
 ```

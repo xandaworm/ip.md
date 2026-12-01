@@ -52,10 +52,10 @@ Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest` to install IP.MD
 ## Usage
 
 **Live Preview**
-```ipmd watch my-network```, `my-network` is your project root. You can try it with one of the [examples](examples/)
+`ipmd watch my-network`, `my-network` is your project root. You can try it with one of the [examples](examples/)
 
 **Save an SVG**
-```ipmd -o my-network-diagram.svg my-network```. Exclusion of `-o` results in the SVG written to stdout.
+`ipmd -o my-network-diagram.svg my-network`. Exclusion of `-o` results in the SVG written to stdout.
 
 **Views**
 `--view physical` is the default setting, `--view logical` is a planned addition
