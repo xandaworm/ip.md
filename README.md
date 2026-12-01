@@ -43,35 +43,35 @@ Each `.md` file describes one device in plain Markdown: the `# H1` is its name, 
 
 The full format is in [docs/spec.md](docs/spec.md). Racks and groups are drawn as boxes around their devices, VMs hang under their host, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs).
 
-## Usage
-**Install:**
+## Install
 
 Requires [Go](https://go.dev/doc/install) 1.27 or newer. 
 
 Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest` to install IP.MD
 
-**Draw an SVG:**
+## Usage
+
+**Live Preview**
+```ipmd watch my-network```, `my-network` is your project root. You can try it with one of the [examples](examples/)
+
+**Save an SVG**
+```ipmd -o my-network-diagram.svg my-network```. Exclusion of `-o` results in the SVG written to stdout.
+
+**Views**
+`--view physical` is the default setting, `--view logical` is a planned addition
+
+## Development
+
+Run from the repo root with `go run`:
 
 ```
+go run ./cmd/ipmd watch examples/homelab
 go run ./cmd/ipmd -o homelab.svg examples/homelab
 ```
-
-Leave out `-o` to print the SVG to stdout.
-
-**Live preview (redraws in the browser every time you save a file):**
+Build a standalone binary (ipmd.exe on Windows, ipmd elsewhere):
 
 ```
-go run ./cmd/ipmd watch examples/homelab --view physical
-```
-
-Then open http://localhost:8080. Use `--addr` to pick another port. `--view physical` is the default; the logical view (networks and traffic rules) is planned for v0.2.
-
-
-**To build a standalone binary instead of using `go run`:**
-
-```
-go build -o ipmd ./cmd/ipmd
-./ipmd watch examples/homelab
+go build ./cmd/ipmd
 ```
 
 ## Examples
