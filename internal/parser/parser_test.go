@@ -6,60 +6,117 @@ import (
 	"testing"
 )
 
-func TestParse(t *testing.T) {
-	src := `---
-# comment
-name: switch
-type: switch
-ip: "10.0.0.2"
-connects_to: [nas, 'vm-server']
-services:
-  - ssh
-  - snmp
-extra: ignored
----
-Notes go here.
+const device = `# Proxmox 01
+
+- **type:** server
+- Rack: 10
+- to_port: x
+
+Some intro text.
+
+## Interfaces
+| name | network | ip |
+| --- | :---: | --- |
+| eno1 | servers | 10.0.20.11 |
+| ipmi | mgmt | |
+
+## Links
+- [[switch]]
+- router
+
+## Services
+| port | name | app | extra col |
+| --- | --- | --- | --- |
+| 8006 | proxmox-ui | https | kept |
+| | a\|b | | |
+
+### Small heading
+| not | data |
+| --- | --- |
+| x | y |
+
+## Notes
+- notes are not properties
+` + "```" + `
+## Links
+- [[ignored-in-fence]]
+` + "```" + `
 `
-	d, ok, err := Parse(strings.NewReader(src))
-	if err != nil || !ok {
-		t.Fatalf("Parse: ok=%v err=%v", ok, err)
+
+func TestParse(t *testing.T) {
+	d, err := Parse(strings.NewReader(device))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if d.Name != "switch" || d.Type != "switch" || d.IP != "10.0.0.2" {
-		t.Errorf("scalars = %q %q %q", d.Name, d.Type, d.IP)
+	if d.Name != "Proxmox 01" {
+		t.Errorf("Name = %q", d.Name)
 	}
-	if want := []string{"nas", "vm-server"}; !reflect.DeepEqual(d.ConnectsTo, want) {
-		t.Errorf("ConnectsTo = %v, want %v", d.ConnectsTo, want)
+	wantProps := []Prop{{"type", "server", 3}, {"rack", "10", 4}, {"to port", "x", 5}}
+	if !reflect.DeepEqual(d.Props, wantProps) {
+		t.Errorf("Props = %+v", d.Props)
 	}
-	if want := []string{"ssh", "snmp"}; !reflect.DeepEqual(d.Services, want) {
-		t.Errorf("Services = %v, want %v", d.Services, want)
+
+	ifc := d.Sections["interfaces"]
+	if ifc == nil || len(ifc.Rows) != 2 {
+		t.Fatalf("interfaces = %+v", ifc)
+	}
+	if got := ifc.Rows[1].Cells; !reflect.DeepEqual(got, map[string]string{"name": "ipmi", "network": "mgmt"}) {
+		t.Errorf("empty cell should be left out: %v", got)
+	}
+
+	links := d.Sections["links"]
+	if links == nil || len(links.List) != 2 || Ref(links.List[0].Text) != "switch" {
+		t.Errorf("links = %+v (fenced block must be ignored)", links)
+	}
+
+	svc := d.Sections["services"]
+	if svc == nil || len(svc.Rows) != 2 {
+		t.Fatalf("services = %+v (H3 table must not be added)", svc)
+	}
+	if svc.Rows[0].Cells["extra col"] != "kept" || svc.Rows[0].Cells["port"] != "8006" {
+		t.Errorf("columns in any order, unknown kept: %v", svc.Rows[0].Cells)
+	}
+	if svc.Rows[1].Cells["name"] != "a|b" {
+		t.Errorf("escaped pipe: %q", svc.Rows[1].Cells["name"])
+	}
+	if _, ok := d.Sections["notes"]; ok {
+		t.Error("## Notes is not a data section")
 	}
 }
 
-func TestParseIPv6(t *testing.T) {
-	d, _, err := Parse(strings.NewReader("---\nip: fe80::1\n---\n"))
-	if err != nil || d.IP != "fe80::1" {
-		t.Fatalf("IP = %q, err = %v", d.IP, err)
+func TestParseNoH1(t *testing.T) {
+	d, err := Parse(strings.NewReader("- type: vm\n- ip: 10.0.0.5\n"))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestParseNoFrontmatter(t *testing.T) {
-	d, ok, err := Parse(strings.NewReader("# Just a README\n"))
-	if d != nil || ok || err != nil {
-		t.Fatalf("got %v %v %v, want nil false nil", d, ok, err)
+	if d.Name != "" || len(d.Props) != 2 {
+		t.Errorf("got %+v", d)
 	}
 }
 
 func TestParseErrors(t *testing.T) {
 	cases := map[string]string{
-		"unclosed":        "---\nname: a\n",
-		"list for scalar": "---\nname: [a, b]\n---\n",
-		"items scalar":    "---\nip:\n  - 1.1.1.1\n---\n",
-		"orphan item":     "---\n- a\n---\n",
-		"no colon":        "---\njust words\n---\n",
+		"bad property":   "# X\n\n- just words\n",
+		"twice":          "# X\n\n## Links\n- a\n\n## Links\n- b\n",
+		"too many cells": "# X\n\n## Links\n| to |\n| --- |\n| a | b |\n",
+		"orphan row":     "# X\n\n## Links\n| to |\n| --- |\n| a |\n\n| [[b]] |\n",
+		"no separator":   "# X\n\n## Links\n| to |\n| a |\n",
 	}
 	for name, src := range cases {
-		if _, _, err := Parse(strings.NewReader(src)); err == nil {
-			t.Errorf("%s: want error, got nil", name)
+		if _, err := Parse(strings.NewReader(src)); err == nil {
+			t.Errorf("%s: want error", name)
 		}
+	}
+}
+
+func TestHelpers(t *testing.T) {
+	if Ref("[[switch|Core]]") != "switch" || Ref(" nas ") != "nas" {
+		t.Error("Ref")
+	}
+	if !reflect.DeepEqual(List("80, 443,,"), []string{"80", "443"}) {
+		t.Error("List")
+	}
+	if NormKey(" Depends_On ") != "depends on" {
+		t.Error("NormKey")
 	}
 }

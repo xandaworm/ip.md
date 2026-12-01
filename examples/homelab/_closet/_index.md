@@ -1,0 +1,3 @@
+# Network Closet
+
+- location: Hallway

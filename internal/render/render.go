@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	nodeW     = 200.0
+	nodeW     = 220.0
 	padX      = 12.0
 	padY      = 10.0
 	nameLineH = 20.0
@@ -24,7 +24,7 @@ const (
 
 // SVG lays out the graph and writes it as an SVG document.
 func SVG(w io.Writer, g *model.Graph) error {
-	l, err := layout.Compute(g, nodeSize)
+	l, err := layout.Compute(g, nodeSize, labelSize)
 	if err != nil {
 		return err
 	}
@@ -41,8 +41,11 @@ func SVG(w io.Writer, g *model.Graph) error {
 	for _, r := range l.Routes {
 		writeRoute(&b, r)
 	}
+	for _, r := range l.Routes {
+		writeLabel(&b, r)
+	}
 	for _, d := range g.Devices {
-		writeNode(&b, d, l.Boxes[d.Name])
+		writeNode(&b, d, l.Boxes[d.ID])
 	}
 
 	b.WriteString("</svg>\n")
@@ -58,16 +61,45 @@ func nodeSize(d *model.Device) (w, h float64) {
 	return nodeW, h
 }
 
+// labelSize estimates an edge label's box for 11px text.
+func labelSize(text string) (w, h float64) {
+	return float64(len([]rune(text)))*6.4 + 10, 16
+}
+
+// writeGroup draws a rack (solid border) or an unracked group (dashed).
 func writeGroup(b *strings.Builder, g layout.Group) {
-	fill := "#f8fafc"
-	if g.Depth%2 == 1 {
-		fill = "#f1f5f9" // nested folders a shade darker
+	c, bx := g.Container, g.Box
+	fill, border := "#f8fafc", `stroke="#cbd5e1" stroke-width="1.5"`
+	var sub []string
+	if c.Kind == model.Rack {
+		fill = "#f1f5f9"
+		border = `stroke="#94a3b8" stroke-width="2"`
+		sub = append(sub, fmt.Sprintf("%dU", c.Height))
+	} else {
+		border += ` stroke-dasharray="6 4"`
 	}
-	bx := g.Box
-	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="12" fill="%s" stroke="#cbd5e1" stroke-width="1.5"/>`+"\n",
-		bx.X, bx.Y, bx.W, bx.H, fill)
-	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="12" font-weight="600" letter-spacing="0.06em" fill="#64748b">%s</text>`+"\n",
-		bx.X+14, bx.Y+layout.GroupLabelH/2+8, esc(strings.ToUpper(g.Label)))
+	if c.Location != "" {
+		sub = append(sub, c.Location)
+	}
+	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="12" fill="%s" %s/>`+"\n",
+		bx.X, bx.Y, bx.W, bx.H, fill, border)
+	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="12" font-weight="600" letter-spacing="0.06em" fill="#475569">%s`,
+		bx.X+14, bx.Y+layout.GroupLabelH/2+8, esc(strings.ToUpper(c.Name)))
+	if len(sub) > 0 {
+		fmt.Fprintf(b, `<tspan font-weight="400" letter-spacing="0" fill="#94a3b8">  %s</tspan>`, esc(strings.Join(sub, " · ")))
+	}
+	b.WriteString("</text>\n")
+}
+
+func writeLabel(b *strings.Builder, r layout.Route) {
+	if r.LabelBox == nil {
+		return
+	}
+	lb := r.LabelBox
+	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="4" fill="#ffffff" stroke="#e2e8f0"/>`+"\n",
+		lb.X, lb.Y, lb.W, lb.H)
+	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="11" text-anchor="middle" fill="#475569">%s</text>`+"\n",
+		lb.X+lb.W/2, lb.Y+lb.H/2+4, esc(r.Edge.Label))
 }
 
 func writeRoute(b *strings.Builder, r layout.Route) {
@@ -111,51 +143,85 @@ func toward(a, b layout.Point, d float64) layout.Point {
 func writeNode(b *strings.Builder, d *model.Device, box layout.Box) {
 	fill, stroke := colors(d.Type)
 	b.WriteString("<g>\n")
-	fmt.Fprintf(b, "<title>%s</title>\n", esc(d.Name+" ("+d.Path+")"))
+	fmt.Fprintf(b, "<title>%s</title>\n", esc(d.ID+" ("+d.Path+")"))
 	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="8" fill="%s" stroke="%s" stroke-width="1.5"/>`+"\n",
 		box.X, box.Y, box.W, box.H, fill, stroke)
 
 	x := box.X + padX
 	y := box.Y + padY + 15
 	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="14" font-weight="600" fill="#0f172a">%s</text>`+"\n",
-		x, y, esc(truncate(d.Name, 22)))
+		x, y, esc(truncate(d.Name, 24)))
 
-	var info []string
-	for _, s := range []string{d.Type, d.IP} {
-		if s != "" {
-			info = append(info, s)
+	info := []string{d.Type}
+	if d.RackUnit > 0 {
+		if d.Height > 1 {
+			info = append(info, fmt.Sprintf("U%d-%d", d.RackUnit, d.RackUnit+d.Height-1))
+		} else {
+			info = append(info, fmt.Sprintf("U%d", d.RackUnit))
 		}
+	}
+	if ip := primaryIP(d); ip != "" {
+		info = append(info, ip)
 	}
 	y += infoLineH + 2
 	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="12" fill="#475569">%s</text>`+"\n",
-		x, y, esc(truncate(strings.Join(info, " · "), 28)))
+		x, y, esc(truncate(strings.Join(info, " · "), 31)))
 
 	y += svcGap
 	for _, s := range d.Services {
 		y += svcLineH
+		text := s.Name
+		if len(s.Ports) > 0 {
+			text += " :" + strings.Join(s.Ports, ",")
+		}
 		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="11" fill="#334155">• %s</text>`+"\n",
-			x, y, esc(truncate(s, 28)))
+			x, y, esc(truncate(text, 31)))
 	}
 	b.WriteString("</g>\n")
 }
 
-// colors picks a fill and border by device type.
+// primaryIP is the first interface's address, with a count if there are more.
+func primaryIP(d *model.Device) string {
+	var static, dhcp []string // a real address is shown before "dhcp"
+	for _, ifc := range d.Interfaces {
+		switch {
+		case ifc.IP == "":
+		case strings.EqualFold(ifc.IP, "dhcp"):
+			dhcp = append(dhcp, "dhcp")
+		default:
+			static = append(static, ifc.IP)
+		}
+	}
+	ips := append(static, dhcp...)
+	switch len(ips) {
+	case 0:
+		return ""
+	case 1:
+		return ips[0]
+	default:
+		return fmt.Sprintf("%s +%d", ips[0], len(ips)-1)
+	}
+}
+
+// colors picks a fill and border by device type (docs/spec.md, Properties).
 func colors(typ string) (fill, stroke string) {
-	switch strings.ToLower(typ) {
-	case "router", "gateway":
+	switch typ {
+	case "router":
 		return "#dbeafe", "#3b82f6"
-	case "switch":
+	case "switch", "patch-panel":
 		return "#dcfce7", "#22c55e"
 	case "firewall":
 		return "#fee2e2", "#ef4444"
-	case "server", "host":
+	case "server":
 		return "#ede9fe", "#8b5cf6"
 	case "vm", "container":
 		return "#fef3c7", "#f59e0b"
-	case "nas", "storage":
+	case "nas":
 		return "#cffafe", "#06b6d4"
-	case "access-point", "ap", "wifi":
+	case "ap":
 		return "#fce7f3", "#ec4899"
+	case "pdu":
+		return "#ffedd5", "#f97316"
 	default:
 		return "#f1f5f9", "#94a3b8"
 	}

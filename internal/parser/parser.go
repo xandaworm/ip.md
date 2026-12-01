@@ -4,126 +4,299 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
-
-	"github.com/xandaworm/ip.md/internal/model"
 )
 
-// Parse reads one device file. A device file starts with a frontmatter
-// block between two "---" lines (see docs/spec.md). Files without
-// frontmatter are not devices: Parse returns ok=false and no error.
-func Parse(r io.Reader) (dev *model.Device, ok bool, err error) {
-	sc := bufio.NewScanner(r)
-	if !sc.Scan() {
-		return nil, false, sc.Err()
-	}
-	if strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\ufeff")) != "---" {
-		return nil, false, nil
-	}
+// Doc is the structure of one .md file, before any meaning is attached:
+// the H1 name, the property list under it, and the known H2 sections.
+// See docs/spec.md, "How a file is read".
+type Doc struct {
+	Name     string              // first "# H1", "" if none
+	Props    []Prop              // first bullet list before any H2
+	Sections map[string]*Section // known H2 sections, by lower-case name
+}
 
-	dev = &model.Device{}
-	line := 1
-	listKey := "" // key whose "- item" lines are being collected
-	closed := false
+// Prop is one "- key: value" line. Key is normalized (see NormKey).
+type Prop struct {
+	Key, Value string
+	Line       int
+}
+
+// Section is a known H2 section holding a table or a list.
+type Section struct {
+	Name string
+	Line int
+	Rows []Row      // table rows, if the section holds a table
+	List []ListItem // list items, if it holds a list
+}
+
+// Row is one table row: cells by normalized column name. Empty cells are
+// left out, since the spec says they mean "not set".
+type Row struct {
+	Cells map[string]string
+	Line  int
+}
+
+// ListItem is one "- item" line in a section.
+type ListItem struct {
+	Text string
+	Line int
+}
+
+// DataSections are the H2 headings that hold data. Any other heading is notes.
+var DataSections = map[string]bool{
+	"interfaces": true, "links": true, "services": true, "rules": true, "networks": true,
+}
+
+// Parse reads one Markdown file.
+func Parse(r io.Reader) (*Doc, error) {
+	doc := &Doc{Sections: map[string]*Section{}}
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+
+	var (
+		line      int
+		inFence   bool
+		sawH2     bool
+		propsDone bool     // the property list has been read (or can't come any more)
+		inProps   bool     // currently inside the property list
+		sec       *Section // current data section, nil in notes
+		header    []string // current table's columns
+		tableLine int      // line of the current table's header
+		needSep   bool     // header read, "| --- |" row expected next
+	)
+
+	// A table header must be followed by its separator row. Without one,
+	// it isn't a table (often a row cut off from its table by a blank line).
+	checkSep := func() error {
+		if needSep {
+			return fmt.Errorf("line %d: table row has no \"| --- |\" line under it; if it belongs to the table above, remove the blank line before it", tableLine)
+		}
+		return nil
+	}
 
 	for sc.Scan() {
 		line++
-		t := strings.TrimSpace(sc.Text())
-		if t == "---" {
-			closed = true
-			break
+		raw := strings.TrimRight(sc.Text(), " \t")
+		if line == 1 {
+			raw = strings.TrimPrefix(raw, "\ufeff")
 		}
-		if t == "" || strings.HasPrefix(t, "#") {
+		t := strings.TrimSpace(raw)
+
+		// Code fences are always notes.
+		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			inFence = !inFence
+			inProps = false
+			continue
+		}
+		if inFence {
 			continue
 		}
 
-		if t == "-" || strings.HasPrefix(t, "- ") {
-			if listKey == "" {
-				return nil, false, fmt.Errorf("line %d: list item without a key above it", line)
+		if level, text, ok := heading(t); ok {
+			if err := checkSep(); err != nil {
+				return nil, err
 			}
-			if isScalar(listKey) {
-				return nil, false, fmt.Errorf("line %d: %s takes one value, not a list", line, listKey)
+			needSep = false
+			inProps = false
+			header = nil
+			sec = nil
+			if level == 1 && doc.Name == "" && !sawH2 {
+				doc.Name = text
+				continue
 			}
-			if item := unquote(strings.TrimSpace(t[1:])); item != "" {
-				setList(dev, listKey, []string{item})
+			if level <= 2 {
+				propsDone = true
+			}
+			if level == 2 {
+				sawH2 = true
+				name := strings.ToLower(text)
+				if DataSections[name] {
+					if doc.Sections[name] != nil {
+						return nil, fmt.Errorf("line %d: section \"## %s\" appears twice", line, text)
+					}
+					sec = &Section{Name: name, Line: line}
+					doc.Sections[name] = sec
+				}
 			}
 			continue
 		}
 
-		key, val, found := strings.Cut(t, ":")
-		if !found {
-			return nil, false, fmt.Errorf("line %d: expected \"key: value\", got %q", line, t)
-		}
-		key = strings.ToLower(strings.TrimSpace(key))
-		val = strings.TrimSpace(val)
-		listKey = ""
-		if val == "" {
-			listKey = key // a "- item" list may follow
+		bullet, isBullet := bulletText(t)
+
+		// Properties: the first bullet list before any H2.
+		if !propsDone && sec == nil {
+			if isBullet {
+				inProps = true
+				key, val, ok := splitProp(bullet)
+				if !ok {
+					return nil, fmt.Errorf("line %d: property should be \"- key: value\", got %q", line, t)
+				}
+				doc.Props = append(doc.Props, Prop{Key: key, Value: val, Line: line})
+				continue
+			}
+			if inProps && t != "" {
+				propsDone = true // the list ended; the rest is notes
+				inProps = false
+			}
 			continue
 		}
 
-		vals := parseValue(val)
-		if isScalar(key) {
-			if len(vals) != 1 {
-				return nil, false, fmt.Errorf("line %d: %s takes one value", line, key)
+		if sec == nil {
+			continue // notes
+		}
+
+		switch {
+		case strings.HasPrefix(t, "|"):
+			cells := splitRow(t)
+			if header == nil {
+				header = make([]string, len(cells))
+				for i, c := range cells {
+					header[i] = NormKey(c)
+				}
+				tableLine = line
+				needSep = true
+				continue
 			}
-			setScalar(dev, key, vals[0])
-		} else {
-			setList(dev, key, vals)
+			if needSep {
+				if !isSeparator(cells) {
+					return nil, checkSep()
+				}
+				needSep = false
+				continue
+			}
+			if len(cells) > len(header) {
+				return nil, fmt.Errorf("line %d: row has %d cells but the table header (line %d) has %d columns", line, len(cells), tableLine, len(header))
+			}
+			row := Row{Cells: map[string]string{}, Line: line}
+			for i, c := range cells {
+				if c != "" {
+					row.Cells[header[i]] = c
+				}
+			}
+			if len(row.Cells) > 0 {
+				sec.Rows = append(sec.Rows, row)
+			}
+		case isBullet:
+			if err := checkSep(); err != nil {
+				return nil, err
+			}
+			header = nil
+			if bullet != "" {
+				sec.List = append(sec.List, ListItem{Text: bullet, Line: line})
+			}
+		default:
+			if err := checkSep(); err != nil {
+				return nil, err
+			}
+			header = nil // blank line or text ends a table; text is notes
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if !closed {
-		return nil, false, fmt.Errorf("frontmatter is missing its closing \"---\" line")
+	if err := checkSep(); err != nil {
+		return nil, err
 	}
-	return dev, true, nil
+	return doc, nil
 }
 
-func isScalar(key string) bool {
-	return key == "name" || key == "type" || key == "ip"
-}
-
-func setScalar(d *model.Device, key, val string) {
-	switch key {
-	case "name":
-		d.Name = val
-	case "type":
-		d.Type = val
-	case "ip":
-		d.IP = val
-	}
-}
-
-// setList appends to a list field. Unknown keys are ignored so files can
-// carry extra fields that later versions may use.
-func setList(d *model.Device, key string, vals []string) {
-	switch key {
-	case "connects_to":
-		d.ConnectsTo = append(d.ConnectsTo, vals...)
-	case "services":
-		d.Services = append(d.Services, vals...)
-	}
-}
-
-// parseValue handles a plain value or an inline list like [a, b].
-func parseValue(val string) []string {
-	if strings.HasPrefix(val, "[") && strings.HasSuffix(val, "]") {
-		var out []string
-		for _, part := range strings.Split(val[1:len(val)-1], ",") {
-			if p := unquote(strings.TrimSpace(part)); p != "" {
-				out = append(out, p)
-			}
+// Prop returns the value of a property and whether it was set.
+func (d *Doc) Prop(key string) (string, bool) {
+	for _, p := range d.Props {
+		if p.Key == key {
+			return p.Value, true
 		}
-		return out
 	}
-	return []string{unquote(val)}
+	return "", false
 }
 
-func unquote(s string) string {
-	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
-		return s[1 : len(s)-1]
+var headingRe = regexp.MustCompile(`^(#{1,6})\s+(.*?)\s*#*\s*$`)
+
+func heading(t string) (level int, text string, ok bool) {
+	m := headingRe.FindStringSubmatch(t)
+	if m == nil {
+		return 0, "", false
 	}
-	return s
+	return len(m[1]), strings.TrimSpace(m[2]), true
+}
+
+func bulletText(t string) (string, bool) {
+	for _, p := range []string{"- ", "* ", "+ "} {
+		if strings.HasPrefix(t, p) {
+			return strings.TrimSpace(t[len(p):]), true
+		}
+	}
+	if t == "-" || t == "*" || t == "+" {
+		return "", true
+	}
+	return "", false
+}
+
+// splitProp splits "key: value", allowing bold keys like "**type:** server"
+// or "**type**: server".
+func splitProp(s string) (key, val string, ok bool) {
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "__", "")
+	k, v, found := strings.Cut(s, ":")
+	if !found || strings.TrimSpace(k) == "" {
+		return "", "", false
+	}
+	return NormKey(k), strings.TrimSpace(v), true
+}
+
+// NormKey lower-cases a key or column name and treats "_", "-" and runs of
+// spaces as one space, so "To_Port", "to-port" and "to port" all match.
+func NormKey(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.NewReplacer("_", " ", "-", " ").Replace(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// splitRow splits "| a | b |" into cells. "\|" is a literal pipe.
+func splitRow(t string) []string {
+	const esc = "\x00"
+	t = strings.ReplaceAll(t, `\|`, esc)
+	t = strings.TrimPrefix(t, "|")
+	t = strings.TrimSuffix(t, "|")
+	parts := strings.Split(t, "|")
+	for i, p := range parts {
+		parts[i] = strings.TrimSpace(strings.ReplaceAll(p, esc, "|"))
+	}
+	return parts
+}
+
+var sepRe = regexp.MustCompile(`^:?-{1,}:?$`)
+
+func isSeparator(cells []string) bool {
+	for _, c := range cells {
+		if !sepRe.MatchString(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// Ref strips wikilink brackets and any alias: "[[switch|Core]]" -> "switch".
+func Ref(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "[[") && strings.HasSuffix(s, "]]") {
+		s = s[2 : len(s)-2]
+		if i := strings.Index(s, "|"); i >= 0 {
+			s = s[:i]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+// List splits a comma-separated cell or property into trimmed values.
+func List(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
