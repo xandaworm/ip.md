@@ -307,4 +307,4 @@ Without an `_index.md`, a rack or group is named after its folder (without the `
 
 ## Scope
 - v0.1: Parse everything (logical and physical elements), render the physical view
-- v0.2: Render the logical view
+- v0.2: Render the logical view, service icon support
