@@ -1,0 +1,50 @@
+# GoReleaser will build ipmd for Linux, Windows, and MacOS, and create a release on GitHub.
+
+version: 2
+
+before:
+  hooks:
+    - go mod tidy             # Clean up go.mod and go.sum files
+    - go test ./...           # Run tests for all packages
+
+builds:
+  - id: ipmd
+    main: ./cmd/ipmd/main.go
+    binary: ipmd
+    env:
+      - CGO_ENABLED=0          # No C code
+    goos:
+      - linux
+      - windows
+      - darwin                  # MacOS
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath               # no file system paths in the binary
+    ldflags:
+      - -s                     # strip debug info
+      - -w                     # strip DWARF symbol table
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        format: zip             # Use zip for Windows
+    name_template: "ipmd_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - internal/layout/elkjs/LICENSE.md
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+      - '^ci:'
+      - '^chore:' # Exclude commits that are not relevant to the changelog
