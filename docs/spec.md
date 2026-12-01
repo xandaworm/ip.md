@@ -42,19 +42,19 @@ homelab/                    # project root folder
 ## How a file is read
 Every file follows the same pattern:
 
-```markdown
-# Display Name            ← H1 heading = the name
+```
+# Display Name            # H1 heading = the name
 
-- type: server            ← properties: a bullet list of "key: value" right under the H1
+- type: server            # properties: a bullet list of "key: value" right under the H1
 - rack: 10
 - height: 2
 
-## Interfaces             ← known H2 sections hold data, written as tables or lists
+## Interfaces             # known H2 sections hold data, written as tables or lists
 | name | network | ip |
 | --- | --- | --- |
 | eno1 | servers | 10.0.20.11 |
 
-## Notes                  ← any other heading (or text) is free notes
+## Notes                  # any other heading (or text) is free notes
 Anything you like.
 ```
 
@@ -70,7 +70,7 @@ Anything you like.
 ## Project settings & Networks (root `_index.md`)
 Networks are defined once in the project's root `_index.md` and referenced by their `id`.
 
-```markdown
+```
 # Homelab
 
 - direction: down
@@ -96,7 +96,7 @@ Project properties: `direction` (`down` or `right`, layout direction), `default 
 
 ## Device file
 
-```markdown
+```
 # Proxmox 01
 
 - type: server
@@ -137,7 +137,7 @@ Primary Proxmox hypervisor.
 The display name comes from the `# H1`, so there is no `name` property.
 
 **Shorthand** for devices on one network. Use properties instead of an `## Interfaces` table:
-```markdown
+```
 # Pi-hole
 
 - type: vm
@@ -149,7 +149,7 @@ If `network` is left out, IP.MD picks the network whose subnet contains the IP. 
 ## Interfaces
 Which networks a device sits on.
 
-```markdown
+```
 ## Interfaces
 | name | network | ip |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ Which networks a device sits on.
 ## Links (physical connections)
 Write each link once, on either end. IP.MD treats it as two-way.
 
-```markdown
+```
 ## Links
 | to | port | to port | label | type | vlans |
 | --- | --- | --- | --- | --- | --- |
@@ -184,7 +184,7 @@ Write each link once, on either end. IP.MD treats it as two-way.
 | `vlans` | no | VLANs carried (trunk), shown as a label in the physical view |
 
 **Shorthand**: when you don't need ports, use a plain list:
-```markdown
+```
 ## Links
 - [[switch]]
 - [[router]]
@@ -196,7 +196,7 @@ A service is something running on a device (DNS, NTP, web apps, etc.).
 #### Small services
 Written as a table on the host:
 
-```markdown
+```
 ## Services
 | name | app | port | protocol | url | depends on | expose |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -214,7 +214,7 @@ Large services get their own `.md` file with `type: service`, inside the host's 
 |       |――plex.md    # service file
 ```
 
-```markdown
+```
 # Plex
 
 - type: service
@@ -257,7 +257,7 @@ Well-known apps IP.MD recognizes. Anything written explicitly overrides these.
 ## Traffic Rules
 Rules describe allowed traffic, usually written on the router/firewall device that enforces them.
 
-```markdown
+```
 ## Rules
 | from | to | app | port | protocol | action | note |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -285,7 +285,7 @@ Rules describe allowed traffic, usually written on the router/firewall device th
 
 ## `_index.md` in racks and groups
 #### Rack
-```markdown
+```
 # Main Rack
 
 - height: 42
@@ -296,7 +296,7 @@ Notes about the rack go here (power circuit, UPS...).
 `height` is the total rack units (default 42).
 
 #### Group (unracked)
-```markdown
+```
 # Network Closet
 
 - location: Network Room
