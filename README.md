@@ -41,13 +41,16 @@ Each `.md` file describes one device in plain Markdown: the `# H1` is its name, 
 | [[switch]] | eno1 | port2 | 10G |
 ```
 
-The full format is in [docs/spec.md](docs/spec.md). Racks and groups are drawn as boxes around their devices, VMs hang under their host, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs), which runs inside the binary, so no Node install is needed.
+The full format is in [docs/spec.md](docs/spec.md). Racks and groups are drawn as boxes around their devices, VMs hang under their host, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs).
 
 ## Usage
+**Install:**
 
-Requires [Go](https://go.dev/dl/) 1.27 or newer (`brew install go` on macOS). Run the commands from the repo root.
+Requires [Go](https://go.dev/doc/install) 1.27 or newer. 
 
-Draw an SVG:
+Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest` to install IP.MD
+
+**Draw an SVG:**
 
 ```
 go run ./cmd/ipmd -o homelab.svg examples/homelab
@@ -55,7 +58,7 @@ go run ./cmd/ipmd -o homelab.svg examples/homelab
 
 Leave out `-o` to print the SVG to stdout.
 
-Live preview (redraws in the browser every time you save a file):
+**Live preview (redraws in the browser every time you save a file):**
 
 ```
 go run ./cmd/ipmd watch examples/homelab --view physical
@@ -63,18 +66,8 @@ go run ./cmd/ipmd watch examples/homelab --view physical
 
 Then open http://localhost:8080. Use `--addr` to pick another port. `--view physical` is the default; the logical view (networks and traffic rules) is planned for v0.2.
 
-The preview opens zoomed to fit the whole diagram:
 
-| Action | How |
-|---|---|
-| Zoom | Scroll wheel or trackpad pinch (zooms toward the cursor) |
-| Pan | Click and drag |
-| Zoom in at a spot | Double-click (Shift + double-click zooms out) |
-| Fit / actual size | **Fit** and **100%** buttons, or keys `0` and `1` |
-
-If a file has an error, the page shows it with the file and line, and keeps the last good diagram until you fix it. Every problem is reported at once: unknown link targets, undefined networks, overlapping rack units, broken `depends on` references, and so on.
-
-To build a standalone binary instead of using `go run`:
+**To build a standalone binary instead of using `go run`:**
 
 ```
 go build -o ipmd ./cmd/ipmd
