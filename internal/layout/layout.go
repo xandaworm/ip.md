@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -72,11 +73,45 @@ type plan struct {
 	cards  map[string]*cardGeom // by host ID
 	cardOf map[string]string    // device ID -> host ID of the card it is in
 	skip   map[int]bool         // edges not given to ELK (inside a card)
+
+	shelves map[string]*shelfGeom // by rack ID: the rack's cards, side by side
+	stacks  map[string]*stackGeom // by group ID
+	stackOf map[string]string     // device ID -> group ID of the stack it is in
+}
+
+// CardSpacing is the gap between cards on a shelf.
+const CardSpacing = 20.0
+
+// shelfGeom is a rack's cards in one row, as one node: ELK can then neither
+// reorder them nor route other cables between them.
+type shelfGeom struct {
+	cards []*cardGeom
+	xs    []float64 // each card's left edge
+	w, h  float64
+}
+
+func newShelf(cards []*cardGeom) *shelfGeom {
+	s := &shelfGeom{cards: cards}
+	for _, c := range cards {
+		s.xs = append(s.xs, s.w)
+		s.w += c.w + CardSpacing
+		s.h = max(s.h, c.h)
+	}
+	s.w -= CardSpacing
+	return s
 }
 
 func newPlan(g *model.Graph, size SizeFunc) *plan {
 	p := &plan{g: g, size: size, racks: map[string]*rackGeom{}, cards: map[string]*cardGeom{},
-		cardOf: map[string]string{}, skip: map[int]bool{}}
+		cardOf: map[string]string{}, skip: map[int]bool{},
+		shelves: map[string]*shelfGeom{}, stacks: map[string]*stackGeom{}, stackOf: map[string]string{}}
+
+	cabled := map[string]bool{} // devices with cables, not just hosting lines
+	for _, e := range g.Edges {
+		if e.Kind == model.Cable {
+			cabled[e.From], cabled[e.To] = true, true
+		}
+	}
 
 	mounted := map[string][]*model.Device{} // rack ID -> its mounted devices
 	slotW := map[string]float64{}           // rack ID -> widest mounted device
@@ -102,8 +137,54 @@ func newPlan(g *model.Graph, size SizeFunc) *plan {
 				}
 			}
 		}
+		// Cards left to right by their host's unit, lowest first: the lowest
+		// host's line leaves the rack last, so going to the nearest card it
+		// crosses none of the others. A card whose devices have cables of
+		// their own needs ports at their rows, which a shelf can't give
+		// cards in its middle, so then the cards stay separate nodes.
+		var cards []*cardGeom
+		shelve := true
+		for _, d := range devs {
+			if c := p.cards[d.ID]; c != nil {
+				cards = append(cards, c)
+				for _, it := range c.items {
+					shelve = shelve && !cabled[it.ID]
+				}
+			}
+		}
+		sort.SliceStable(cards, func(i, j int) bool { return cards[i].host.RackUnit < cards[j].host.RackUnit })
+		if shelve && len(cards) > 0 {
+			p.shelves[id] = newShelf(cards)
+		}
+	}
+
+	loose := map[string][]*model.Device{} // group ID -> devices to stack
+	for _, d := range g.Devices {
+		if c := g.Container(d.Container); c != nil && c.Kind == model.Group && d.Host == "" && len(children[d.ID]) == 0 {
+			loose[c.ID] = append(loose[c.ID], d)
+		}
+	}
+	for id, devs := range loose {
+		if len(devs) < stackMin {
+			continue
+		}
+		p.stacks[id] = newStack(devs, size)
+		for _, d := range devs {
+			p.stackOf[d.ID] = id
+		}
 	}
 	return p
+}
+
+// looped reports whether an edge joins two devices in the same rack or the
+// same stack. ELK draws it as a loop out of the block's side and stacks the
+// labels of such loops far from them, so loopLabel places them instead.
+func (p *plan) looped(e model.Edge) bool {
+	a, b := p.g.Device(e.From), p.g.Device(e.To)
+	if a == nil || b == nil || a.Container != b.Container {
+		return false
+	}
+	return (Mounted(p.g, a) && Mounted(p.g, b)) || (p.stackOf[a.ID] != "" && p.stackOf[b.ID] != "")
 }
 
 // ELK's JSON graph format: https://eclipse.dev/elk/documentation/tooldevelopers/graphdatastructure/jsonformat.html
@@ -154,10 +235,12 @@ type elkSection struct {
 const (
 	devPrefix   = "dev:"
 	groupPrefix = "group:"
-	rackPrefix  = "rack:" // a rack elevation, inside its group
-	cardPrefix  = "card:" // the devices hosted on a mounted device
-	portPrefix  = "port:" // where a device in a rack or card meets its cables
-	inPrefix    = "in:"   // where a card meets the line from its host
+	rackPrefix  = "rack:"  // a rack elevation, inside its group
+	cardPrefix  = "card:"  // the devices hosted on a mounted device
+	portPrefix  = "port:"  // where a device in a rack or card meets its cables
+	inPrefix    = "in:"    // where a card meets the line from its host
+	stackPrefix = "stack:" // the loose devices of a group, packed in a grid
+	shelfPrefix = "shelf:" // a rack's cards in a row
 )
 
 func (p *plan) toELK(labelSize LabelSizeFunc) *elkNode {
@@ -239,6 +322,19 @@ func (p *plan) toELK(labelSize LabelSizeFunc) *elkNode {
 				}
 				addTo(d.Container, n)
 			}
+		case p.cardOf[d.ID] != "" && p.shelves[p.cards[p.cardOf[d.ID]].host.Container] != nil:
+			rack := p.cards[p.cardOf[d.ID]].host.Container
+			id := shelfPrefix + rack
+			if !nodes[id] {
+				nodes[id] = true
+				s := p.shelves[rack]
+				n := &elkNode{ID: id, Width: s.w, Height: s.h,
+					LayoutOptions: map[string]string{"elk.portConstraints": "FIXED_POS"}}
+				for i, c := range s.cards {
+					n.Ports = append(n.Ports, port(inPrefix+c.host.ID, s.xs[i]+c.w/2, 0, "NORTH"))
+				}
+				addTo(rack, n)
+			}
 		case p.cardOf[d.ID] != "":
 			host := p.cardOf[d.ID]
 			id := cardPrefix + host
@@ -254,6 +350,21 @@ func (p *plan) toELK(labelSize LabelSizeFunc) *elkNode {
 				}
 				addTo(c.host.Container, n)
 			}
+		case p.stackOf[d.ID] != "":
+			group := p.stackOf[d.ID]
+			id := stackPrefix + group
+			if !nodes[id] {
+				nodes[id] = true
+				s := p.stacks[group]
+				n := &elkNode{ID: id, Width: s.w, Height: s.h,
+					LayoutOptions: map[string]string{"elk.portConstraints": "FIXED_POS"}}
+				for i, it := range s.items {
+					b := s.boxes[i]
+					x, side := s.side(i)
+					n.Ports = append(n.Ports, port(portPrefix+it.ID, x, b.Y+b.H/2, side))
+				}
+				addTo(group, n)
+			}
 		default:
 			w, h := p.size(d)
 			addTo(d.Container, &elkNode{ID: devPrefix + d.ID, Width: w, Height: h})
@@ -261,7 +372,7 @@ func (p *plan) toELK(labelSize LabelSizeFunc) *elkNode {
 	}
 
 	end := func(id string) string {
-		if d := g.Device(id); d != nil && (Mounted(g, d) || p.cardOf[id] != "") {
+		if d := g.Device(id); d != nil && (Mounted(g, d) || p.cardOf[id] != "" || p.stackOf[id] != "") {
 			return portPrefix + id
 		}
 		return devPrefix + id
@@ -286,7 +397,7 @@ func (p *plan) toELK(labelSize LabelSizeFunc) *elkNode {
 			// Keep hosted devices straight under their host.
 			ee.LayoutOptions = map[string]string{"elk.layered.priority.straightness": "10"}
 		}
-		if e.Label != "" && !inRack(g, e) { // in-rack labels are placed in fromELK
+		if e.Label != "" && !p.looped(e) { // in-rack labels are placed in fromELK
 			w, h := labelSize(e.Label)
 			ee.Labels = []*elkLabel{{Text: e.Label, Width: w, Height: h}}
 		}
@@ -327,6 +438,22 @@ func (p *plan) fromELK(root *elkNode, labelSize LabelSizeFunc) (*Layout, error) 
 				b := c.boxes[i]
 				l.Boxes[d.ID] = Box{X: n.X + b.X, Y: n.Y + b.Y, W: b.W, H: b.H}
 			}
+		case strings.HasPrefix(n.ID, shelfPrefix):
+			s := p.shelves[strings.TrimPrefix(n.ID, shelfPrefix)]
+			for i, c := range s.cards {
+				x := n.X + s.xs[i]
+				l.Cards = append(l.Cards, Card{Host: c.host, Box: Box{X: x, Y: n.Y, W: c.w, H: c.h}, Devices: c.items})
+				for j, d := range c.items {
+					b := c.boxes[j]
+					l.Boxes[d.ID] = Box{X: x + b.X, Y: n.Y + b.Y, W: b.W, H: b.H}
+				}
+			}
+		case strings.HasPrefix(n.ID, stackPrefix):
+			s := p.stacks[strings.TrimPrefix(n.ID, stackPrefix)]
+			for i, d := range s.items {
+				b := s.boxes[i]
+				l.Boxes[d.ID] = Box{X: n.X + b.X, Y: n.Y + b.Y, W: b.W, H: b.H}
+			}
 		case strings.HasPrefix(n.ID, groupPrefix):
 			id := strings.TrimPrefix(n.ID, groupPrefix)
 			l.Groups = append(l.Groups, Group{Container: g.Container(id), Box: Box{X: n.X, Y: n.Y, W: n.Width, H: n.Height}})
@@ -362,12 +489,12 @@ func (p *plan) fromELK(root *elkNode, labelSize LabelSizeFunc) (*Layout, error) 
 		case len(e.Labels) > 0:
 			lb := e.Labels[0]
 			r.LabelBox = &Box{X: lb.X, Y: lb.Y, W: lb.Width, H: lb.Height}
-		case me.Label != "" && inRack(g, me):
+		case me.Label != "" && p.looped(me):
 			r.LabelBox = loopLabel(r.Points, me.Label, labelSize)
 		}
 		l.Routes = append(l.Routes, r)
 	}
-	spreadLoopLabels(g, l.Routes)
+	spreadLoopLabels(p.looped, l.Routes)
 	for _, r := range l.Routes { // a moved label can stick out past the edge
 		if r.LabelBox != nil {
 			l.Width = max(l.Width, r.LabelBox.X+r.LabelBox.W+8)
@@ -382,23 +509,16 @@ func (p *plan) fromELK(root *elkNode, labelSize LabelSizeFunc) (*Layout, error) 
 	return l, nil
 }
 
-// inRack reports whether an edge joins two devices mounted in the same rack.
-// ELK draws it as a loop out of the rack's side and stacks the labels of
-// such loops far from them, so their labels are placed by loopLabel instead.
-func inRack(g *model.Graph, e model.Edge) bool {
-	a, b := g.Device(e.From), g.Device(e.To)
-	return a != nil && b != nil && a.Container == b.Container && Mounted(g, a) && Mounted(g, b)
-}
-
-// loopLabel puts a label just right of a loop's outermost vertical segment,
-// halfway along it.
+// loopLabel puts a label beside a loop's outermost vertical segment (the one
+// farthest from where the loop starts), halfway along it, on the outside.
 func loopLabel(pts []Point, text string, labelSize LabelSizeFunc) *Box {
 	if len(pts) < 2 {
 		return nil
 	}
+	x0 := pts[0].X
 	best := -1
 	for i := 0; i+1 < len(pts); i++ {
-		if pts[i].X == pts[i+1].X && (best < 0 || pts[i].X > pts[best].X) {
+		if pts[i].X == pts[i+1].X && (best < 0 || math.Abs(pts[i].X-x0) > math.Abs(pts[best].X-x0)) {
 			best = i
 		}
 	}
@@ -408,15 +528,19 @@ func loopLabel(pts []Point, text string, labelSize LabelSizeFunc) *Box {
 		return &Box{X: m.X + 4, Y: m.Y - h/2, W: w, H: h}
 	}
 	a, b := pts[best], pts[best+1]
-	return &Box{X: a.X + 4, Y: (a.Y+b.Y)/2 - h/2, W: w, H: h}
+	x := a.X + 4
+	if a.X < x0 { // a loop out of the left side: label to its left
+		x = a.X - 4 - w
+	}
+	return &Box{X: x, Y: (a.Y+b.Y)/2 - h/2, W: w, H: h}
 }
 
-// spreadLoopLabels moves in-rack labels that overlap sideways, so each stays
+// spreadLoopLabels moves loop labels that overlap sideways, so each stays
 // at the height of its own loop.
-func spreadLoopLabels(g *model.Graph, routes []Route) {
+func spreadLoopLabels(looped func(model.Edge) bool, routes []Route) {
 	var boxes []*Box
 	for _, r := range routes {
-		if r.LabelBox != nil && inRack(g, r.Edge) {
+		if r.LabelBox != nil && looped(r.Edge) {
 			boxes = append(boxes, r.LabelBox)
 		}
 	}

@@ -30,13 +30,14 @@ func SVG(w io.Writer, g *model.Graph) error {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="0 0 %.0f %.0f" role="img" aria-labelledby="ipmd-title" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">`+"\n",
-		l.Width, l.Height, l.Width, l.Height)
+	// aria-label, not a <title>: browsers show a <title> as a tooltip over
+	// every empty part of the diagram.
 	title := "Network diagram"
 	if g.Project != nil && g.Project.Name != "" {
 		title += ": " + g.Project.Name
 	}
-	fmt.Fprintf(&b, "<title id=\"ipmd-title\">%s</title>\n", esc(title))
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="0 0 %.0f %.0f" role="img" aria-label="%s" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">`+"\n",
+		l.Width, l.Height, l.Width, l.Height, esc(title))
 	b.WriteString(`<rect width="100%" height="100%" fill="#ffffff"/>` + "\n")
 
 	// Back to front: folders, racks and cards, then edges, then devices.

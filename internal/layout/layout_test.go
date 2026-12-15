@@ -1,7 +1,10 @@
 package layout
 
 import (
+	"fmt"
 	"math"
+	"reflect"
+	"sort"
 	"testing"
 
 	"github.com/xandaworm/ip.md/internal/model"
@@ -207,5 +210,62 @@ func TestCardHoldsHostedDevices(t *testing.T) {
 	// 42U with 2 used: the other 40 units fold into one band.
 	if e := l.Elevations[0]; len(e.Bands) != 3 || !e.Bands[0].Free || e.Bands[0].Top != 42 || e.Bands[0].Bottom != 3 {
 		t.Errorf("bands = %+v", e.Bands)
+	}
+}
+
+func TestShelfOrdersCardsByHostUnit(t *testing.T) {
+	devs := []*model.Device{}
+	for _, h := range []struct {
+		id   string
+		unit int
+	}{{"hv-a", 9}, {"hv-b", 1}, {"hv-c", 5}} { // file order differs from unit order
+		devs = append(devs, &model.Device{ID: h.id, Container: "rack1", RackUnit: h.unit, Height: 2})
+		for i := 0; i < 2; i++ {
+			devs = append(devs, &model.Device{ID: fmt.Sprintf("%s-vm%d", h.id, i), Container: "rack1", Host: h.id})
+		}
+	}
+	l := compute(t, &model.Project{
+		Containers: []*model.Container{{ID: "rack1", Kind: model.Rack, Height: 12}},
+		Devices:    devs,
+	})
+	if len(l.Cards) != 3 {
+		t.Fatalf("cards = %+v", l.Cards)
+	}
+	sort.Slice(l.Cards, func(i, j int) bool { return l.Cards[i].Box.X < l.Cards[j].Box.X })
+	var got []string
+	for _, c := range l.Cards {
+		got = append(got, c.Host.ID)
+	}
+	if want := []string{"hv-b", "hv-c", "hv-a"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("cards left to right = %v, want %v (lowest host first)", got, want)
+	}
+}
+
+func TestStackPacksGroupDevices(t *testing.T) {
+	var devs []*model.Device
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("ap%d", i)
+		devs = append(devs, &model.Device{ID: id, Container: "_floor", Links: link(id, "sw")})
+	}
+	devs = append(devs, &model.Device{ID: "sw"})
+	l := compute(t, &model.Project{
+		Containers: []*model.Container{{ID: "_floor", Kind: model.Group}},
+		Devices:    devs,
+	})
+	xs, ys := map[float64]bool{}, map[float64]bool{}
+	for i := 0; i < 5; i++ {
+		b := l.Boxes[fmt.Sprintf("ap%d", i)]
+		xs[b.X], ys[b.Y] = true, true
+	}
+	if len(xs) != 2 || len(ys) != 3 {
+		t.Errorf("5 devices should make a 2-column, 3-row grid; got %d columns, %d rows: %+v", len(xs), len(ys), l.Boxes)
+	}
+	// Each cable meets its device at the outer side of the device's column.
+	for _, r := range l.Routes {
+		b := l.Boxes[r.Edge.From]
+		end := r.Points[0]
+		if math.Abs(end.Y-(b.Y+b.H/2)) > 1 || (math.Abs(end.X-b.X) > 1 && math.Abs(end.X-(b.X+b.W)) > 1) {
+			t.Errorf("%s's cable starts at %+v, want a side of %+v at mid-height", r.Edge.From, end, b)
+		}
 	}
 }

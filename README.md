@@ -41,7 +41,7 @@ Each `.md` file describes one device in plain Markdown: the `# H1` is its name, 
 | [[switch]] | eno1 | port2 | 10G |
 ```
 
-The full format is in [docs/spec.md](docs/spec.md). Racks are drawn as rack elevations: one numbered row per unit (U1 at the bottom), each device in its own slots at its real height, and cables leaving the rack at the device they plug into. Runs of 4 or more empty units fold into one band ("U13–42 · 30U free"). The VMs and containers on a racked server are stacked in one card next to the rack, joined to the server by a single line. Devices in a rack folder without a `rack` unit sit beside the rack. Groups are drawn as dashed boxes around their devices, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs).
+The full format is in [docs/spec.md](docs/spec.md). Racks are drawn as rack elevations: one numbered row per unit (U1 at the bottom), each device in its own slots at its real height, and cables leaving the rack at the device they plug into. Runs of 4 or more empty units fold into one band ("U13–42 · 30U free"). The VMs and containers on a racked server are stacked in one card next to the rack, joined to the server by a single line. Devices in a rack folder without a `rack` unit sit beside the rack. The loose devices of a group (access points, printers, clients) are packed into a grid of one or two columns rather than one long row. Groups are drawn as dashed boxes around their devices, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs).
 
 ## Install
 
