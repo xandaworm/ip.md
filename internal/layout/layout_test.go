@@ -142,8 +142,12 @@ func TestRackElevation(t *testing.T) {
 	if got, want := sw.Y-1, e.UnitTop(10); math.Abs(got-want) > 0.01 {
 		t.Errorf("sw top = %v, want unit 10 at %v", got, want)
 	}
-	if math.Abs(e.Box.H-(2*FrameH+12*UnitH)) > 0.01 {
-		t.Errorf("elevation height %v is not to scale", e.Box.H)
+	// U12-11 and U9-7 are short gaps and keep a row per unit; U4-1 folds.
+	if math.Abs(e.Box.H-(2*FrameH+8*UnitH+FreeH)) > 0.01 {
+		t.Errorf("elevation height %v: want 8 unit rows and one folded band", e.Box.H)
+	}
+	if last := e.Bands[len(e.Bands)-1]; !last.Free || last.Top != 4 || last.Bottom != 1 {
+		t.Errorf("last band = %+v, want U1-4 folded", last)
 	}
 	// Cables leave the rack at the device's own height.
 	for _, r := range l.Routes {
@@ -156,5 +160,52 @@ func TestRackElevation(t *testing.T) {
 		if r.Edge.From == "sw" && r.Edge.To == "srv" && (r.LabelBox == nil || r.LabelBox.X < e.Box.X+e.Box.W) {
 			t.Errorf("in-rack label should sit beside the rack: %+v", r.LabelBox)
 		}
+	}
+}
+
+func TestCardHoldsHostedDevices(t *testing.T) {
+	l := compute(t, &model.Project{
+		Containers: []*model.Container{{ID: "rack1", Kind: model.Rack, Height: 42}},
+		Devices: []*model.Device{
+			{ID: "hv", Container: "rack1", RackUnit: 1, Height: 2},
+			{ID: "vm1", Container: "rack1", Host: "hv"},
+			{ID: "vm2", Container: "rack1", Host: "hv", Links: link("vm2", "out")},
+			{ID: "app", Container: "rack1", Host: "vm2"}, // nested: a container on a VM
+			{ID: "out"},
+		},
+	})
+	if len(l.Cards) != 1 {
+		t.Fatalf("cards = %+v", l.Cards)
+	}
+	c := l.Cards[0]
+	if c.Host.ID != "hv" || len(c.Devices) != 3 || c.Devices[2].ID != "app" {
+		t.Errorf("card = %+v, want hv's vm1, vm2, app", c)
+	}
+	vm1, vm2, app := l.Boxes["vm1"], l.Boxes["vm2"], l.Boxes["app"]
+	for id, b := range map[string]Box{"vm1": vm1, "vm2": vm2, "app": app} {
+		if !inside(b, c.Box) {
+			t.Errorf("%s %+v is not inside the card %+v", id, b, c.Box)
+		}
+	}
+	if !(vm1.Y < vm2.Y && vm2.Y < app.Y) || app.X <= vm2.X {
+		t.Errorf("want a column, with app indented under vm2: vm1=%+v vm2=%+v app=%+v", vm1, vm2, app)
+	}
+	drawn := 0
+	for _, r := range l.Routes {
+		if r.Edge.Kind == model.Hosted && len(r.Points) > 0 {
+			drawn++
+		}
+		if r.Edge.From == "vm2" && r.Edge.To == "out" {
+			if start := r.Points[0]; math.Abs(start.Y-(vm2.Y+vm2.H/2)) > 1 {
+				t.Errorf("vm2's cable starts at %+v, want its row at y=%v", start, vm2.Y+vm2.H/2)
+			}
+		}
+	}
+	if drawn != 1 {
+		t.Errorf("%d hosting lines drawn, want 1 from hv to the card", drawn)
+	}
+	// 42U with 2 used: the other 40 units fold into one band.
+	if e := l.Elevations[0]; len(e.Bands) != 3 || !e.Bands[0].Free || e.Bands[0].Top != 42 || e.Bands[0].Bottom != 3 {
+		t.Errorf("bands = %+v", e.Bands)
 	}
 }

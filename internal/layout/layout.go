@@ -20,7 +20,8 @@ type Group struct {
 	Box       Box
 }
 
-// Route is the line drawn for one edge.
+// Route is the line drawn for one edge. Points is empty for edges that
+// aren't drawn as lines, such as a VM's link to its host inside a Card.
 type Route struct {
 	Edge     model.Edge
 	Points   []Point // start, bends, end
@@ -32,38 +33,9 @@ type Layout struct {
 	Boxes         map[string]Box // by device ID
 	Groups        []Group
 	Elevations    []Elevation
+	Cards         []Card
 	Routes        []Route
 	Width, Height float64
-}
-
-// Rack elevation geometry: a rack is drawn to scale, one row per unit.
-const (
-	UnitH  = 22.0 // height of one rack unit
-	RulerW = 30.0 // left rail, holds the unit numbers
-	RailW  = 10.0 // right rail, where cables leave the rack
-	FrameH = 8.0  // frame above the top unit and below unit 1
-)
-
-// Elevation is a rack drawn to scale: its numbered units, with the
-// rack-mounted devices in their slots. Unit 1 is at the bottom.
-type Elevation struct {
-	Container *model.Container
-	Box       Box // the whole frame, rails included
-}
-
-// UnitTop is the y of the top edge of unit u.
-func (e Elevation) UnitTop(u int) float64 {
-	return e.Box.Y + FrameH + float64(e.Container.Height-u)*UnitH
-}
-
-// Mounted reports whether d is drawn in a rack elevation: a physical device
-// with a "rack" unit, inside a rack folder.
-func Mounted(g *model.Graph, d *model.Device) bool {
-	if d.RackUnit < 1 || d.Host != "" {
-		return false
-	}
-	c := g.Container(d.Container)
-	return c != nil && c.Kind == model.Rack
 }
 
 // SizeFunc reports how big a device's box should be.
@@ -76,17 +48,62 @@ type LabelSizeFunc func(text string) (w, h float64)
 const GroupLabelH = 28
 
 // Compute lays the graph out with ELK's layered algorithm: racks and groups
-// become boxes, and hosted devices sit under their host.
+// become boxes, rack-mounted devices sit in their rack's elevation, and
+// hosted devices sit under their host.
 func Compute(g *model.Graph, size SizeFunc, labelSize LabelSizeFunc) (*Layout, error) {
 	e, err := getEngine()
 	if err != nil {
 		return nil, err
 	}
+	p := newPlan(g, size)
 	var out elkNode
-	if err := e.run(toELK(g, size, labelSize), &out); err != nil {
+	if err := e.run(p.toELK(labelSize), &out); err != nil {
 		return nil, err
 	}
-	return fromELK(g, &out, labelSize)
+	return p.fromELK(&out, labelSize)
+}
+
+// plan is what is fixed before ELK runs: rack elevations and VM cards are
+// single nodes to ELK, with their insides laid out here.
+type plan struct {
+	g      *model.Graph
+	size   SizeFunc
+	racks  map[string]*rackGeom // by container ID
+	cards  map[string]*cardGeom // by host ID
+	cardOf map[string]string    // device ID -> host ID of the card it is in
+	skip   map[int]bool         // edges not given to ELK (inside a card)
+}
+
+func newPlan(g *model.Graph, size SizeFunc) *plan {
+	p := &plan{g: g, size: size, racks: map[string]*rackGeom{}, cards: map[string]*cardGeom{},
+		cardOf: map[string]string{}, skip: map[int]bool{}}
+
+	mounted := map[string][]*model.Device{} // rack ID -> its mounted devices
+	slotW := map[string]float64{}           // rack ID -> widest mounted device
+	children := map[string][]*model.Device{}
+	for _, d := range g.Devices {
+		if Mounted(g, d) {
+			mounted[d.Container] = append(mounted[d.Container], d)
+			w, _ := size(d)
+			slotW[d.Container] = max(slotW[d.Container], w)
+		}
+		if d.Host != "" {
+			children[d.Host] = append(children[d.Host], d)
+		}
+	}
+	for id, devs := range mounted {
+		p.racks[id] = newRack(g.Container(id), devs, slotW[id])
+		for _, d := range devs {
+			if len(children[d.ID]) > 0 {
+				c := newCard(d, children, size)
+				p.cards[d.ID] = c
+				for _, it := range c.items {
+					p.cardOf[it.ID] = d.ID
+				}
+			}
+		}
+	}
+	return p
 }
 
 // ELK's JSON graph format: https://eclipse.dev/elk/documentation/tooldevelopers/graphdatastructure/jsonformat.html
@@ -138,26 +155,13 @@ const (
 	devPrefix   = "dev:"
 	groupPrefix = "group:"
 	rackPrefix  = "rack:" // a rack elevation, inside its group
-	portPrefix  = "port:" // where a mounted device's cables leave its rack
+	cardPrefix  = "card:" // the devices hosted on a mounted device
+	portPrefix  = "port:" // where a device in a rack or card meets its cables
+	inPrefix    = "in:"   // where a card meets the line from its host
 )
 
-// elevationSize is the frame of a rack whose slots are slotW wide.
-func elevationSize(c *model.Container, slotW float64) (w, h float64) {
-	return RulerW + slotW + RailW, 2*FrameH + float64(c.Height)*UnitH
-}
-
-// slotBox is where a mounted device sits, relative to its elevation.
-func slotBox(c *model.Container, d *model.Device, slotW float64) Box {
-	top := d.RackUnit + d.Height - 1
-	return Box{
-		X: RulerW,
-		Y: FrameH + float64(c.Height-top)*UnitH + 1, // 1px gap between neighbours
-		W: slotW,
-		H: float64(d.Height)*UnitH - 2,
-	}
-}
-
-func toELK(g *model.Graph, size SizeFunc, labelSize LabelSizeFunc) *elkNode {
+func (p *plan) toELK(labelSize LabelSizeFunc) *elkNode {
+	g := p.g
 	dir := "DOWN"
 	if g.Project != nil && g.Project.Direction == "right" {
 		dir = "RIGHT"
@@ -196,18 +200,6 @@ func toELK(g *model.Graph, size SizeFunc, labelSize LabelSizeFunc) *elkNode {
 		}
 	}
 
-	// Racks with mounted devices become one fixed-size elevation node each,
-	// with a port per device at its height. ELK places the rack as a whole
-	// and routes cables to the ports; the slots inside are fixed.
-	slotW := map[string]float64{} // rack ID -> widest mounted device
-	for _, d := range g.Devices {
-		if Mounted(g, d) {
-			w, _ := size(d)
-			slotW[d.Container] = max(slotW[d.Container], w)
-		}
-	}
-	elevs := map[string]*elkNode{}
-
 	added := map[string]bool{}
 	addTo := func(container string, n *elkNode) {
 		parent := groups[container]
@@ -221,34 +213,60 @@ func toELK(g *model.Graph, size SizeFunc, labelSize LabelSizeFunc) *elkNode {
 			root.Children = append(root.Children, parent)
 		}
 	}
+	port := func(id string, x, y float64, side string) *elkPort {
+		return &elkPort{ID: id, X: x, Y: y, LayoutOptions: map[string]string{"elk.port.side": side}}
+	}
+
+	// A rack is one fixed-size node with a port per device at its height,
+	// so ELK places the rack as a whole and routes cables to the right
+	// slot. A card is the same, with one more port on top for its host.
+	nodes := map[string]bool{}
 	for _, d := range g.Devices {
-		if !Mounted(g, d) {
-			w, h := size(d)
+		switch {
+		case Mounted(g, d):
+			r := p.racks[d.Container]
+			id := rackPrefix + d.Container
+			if !nodes[id] {
+				nodes[id] = true
+				w, h := r.size()
+				n := &elkNode{ID: id, Width: w, Height: h,
+					LayoutOptions: map[string]string{"elk.portConstraints": "FIXED_POS"}}
+				for _, m := range g.Devices {
+					if m.Container == d.Container && Mounted(g, m) {
+						b := r.slot(m)
+						n.Ports = append(n.Ports, port(portPrefix+m.ID, w, b.Y+b.H/2, "EAST"))
+					}
+				}
+				addTo(d.Container, n)
+			}
+		case p.cardOf[d.ID] != "":
+			host := p.cardOf[d.ID]
+			id := cardPrefix + host
+			if !nodes[id] {
+				nodes[id] = true
+				c := p.cards[host]
+				n := &elkNode{ID: id, Width: c.w, Height: c.h,
+					LayoutOptions: map[string]string{"elk.portConstraints": "FIXED_POS"}}
+				n.Ports = append(n.Ports, port(inPrefix+host, c.w/2, 0, "NORTH"))
+				for i, it := range c.items {
+					b := c.boxes[i]
+					n.Ports = append(n.Ports, port(portPrefix+it.ID, c.w, b.Y+b.H/2, "EAST"))
+				}
+				addTo(c.host.Container, n)
+			}
+		default:
+			w, h := p.size(d)
 			addTo(d.Container, &elkNode{ID: devPrefix + d.ID, Width: w, Height: h})
-			continue
 		}
-		c := g.Container(d.Container)
-		en := elevs[c.ID]
-		if en == nil {
-			w, h := elevationSize(c, slotW[c.ID])
-			en = &elkNode{ID: rackPrefix + c.ID, Width: w, Height: h,
-				LayoutOptions: map[string]string{"elk.portConstraints": "FIXED_POS"}}
-			elevs[c.ID] = en
-			addTo(c.ID, en)
-		}
-		b := slotBox(c, d, slotW[c.ID])
-		en.Ports = append(en.Ports, &elkPort{
-			ID: portPrefix + d.ID, X: en.Width, Y: b.Y + b.H/2,
-			LayoutOptions: map[string]string{"elk.port.side": "EAST"},
-		})
 	}
 
 	end := func(id string) string {
-		if d := g.Device(id); d != nil && Mounted(g, d) {
+		if d := g.Device(id); d != nil && (Mounted(g, d) || p.cardOf[id] != "") {
 			return portPrefix + id
 		}
 		return devPrefix + id
 	}
+	linked := map[string]bool{} // cards already joined to their host
 	for i, e := range g.Edges {
 		ee := &elkEdge{
 			ID:      fmt.Sprintf("e%d", i),
@@ -256,6 +274,15 @@ func toELK(g *model.Graph, size SizeFunc, labelSize LabelSizeFunc) *elkNode {
 			Targets: []string{end(e.To)},
 		}
 		if e.Kind == model.Hosted {
+			if host := p.cardOf[e.To]; host != "" {
+				// One line from the host to its card stands for them all.
+				if e.From != host || linked[host] {
+					p.skip[i] = true
+					continue
+				}
+				linked[host] = true
+				ee.Targets = []string{inPrefix + host}
+			}
 			// Keep hosted devices straight under their host.
 			ee.LayoutOptions = map[string]string{"elk.layered.priority.straightness": "10"}
 		}
@@ -275,25 +302,41 @@ func setSpacing(n *elkNode) {
 	n.LayoutOptions["elk.spacing.edgeLabel"] = "4"
 }
 
-func fromELK(g *model.Graph, root *elkNode, labelSize LabelSizeFunc) (*Layout, error) {
+func (p *plan) fromELK(root *elkNode, labelSize LabelSizeFunc) (*Layout, error) {
+	g := p.g
 	l := &Layout{Boxes: map[string]Box{}, Width: root.Width, Height: root.Height}
 
-	for _, c := range root.Children {
-		b := Box{X: c.X, Y: c.Y, W: c.Width, H: c.Height}
+	var place func(n *elkNode)
+	place = func(n *elkNode) {
 		switch {
-		case strings.HasPrefix(c.ID, devPrefix):
-			l.Boxes[strings.TrimPrefix(c.ID, devPrefix)] = b
-		case strings.HasPrefix(c.ID, groupPrefix):
-			id := strings.TrimPrefix(c.ID, groupPrefix)
-			l.Groups = append(l.Groups, Group{Container: g.Container(id), Box: b})
-			for _, d := range c.Children {
-				if strings.HasPrefix(d.ID, rackPrefix) {
-					l.addElevation(g, g.Container(id), d)
-					continue
+		case strings.HasPrefix(n.ID, devPrefix):
+			l.Boxes[strings.TrimPrefix(n.ID, devPrefix)] = Box{X: n.X, Y: n.Y, W: n.Width, H: n.Height}
+		case strings.HasPrefix(n.ID, rackPrefix):
+			r := p.racks[strings.TrimPrefix(n.ID, rackPrefix)]
+			l.Elevations = append(l.Elevations, r.placed(n.X, n.Y))
+			for _, d := range g.Devices {
+				if d.Container == r.c.ID && Mounted(g, d) {
+					b := r.slot(d)
+					l.Boxes[d.ID] = Box{X: n.X + b.X, Y: n.Y + b.Y, W: b.W, H: b.H}
 				}
-				l.Boxes[strings.TrimPrefix(d.ID, devPrefix)] = Box{X: d.X, Y: d.Y, W: d.Width, H: d.Height}
+			}
+		case strings.HasPrefix(n.ID, cardPrefix):
+			c := p.cards[strings.TrimPrefix(n.ID, cardPrefix)]
+			l.Cards = append(l.Cards, Card{Host: c.host, Box: Box{X: n.X, Y: n.Y, W: c.w, H: c.h}, Devices: c.items})
+			for i, d := range c.items {
+				b := c.boxes[i]
+				l.Boxes[d.ID] = Box{X: n.X + b.X, Y: n.Y + b.Y, W: b.W, H: b.H}
+			}
+		case strings.HasPrefix(n.ID, groupPrefix):
+			id := strings.TrimPrefix(n.ID, groupPrefix)
+			l.Groups = append(l.Groups, Group{Container: g.Container(id), Box: Box{X: n.X, Y: n.Y, W: n.Width, H: n.Height}})
+			for _, c := range n.Children {
+				place(c)
 			}
 		}
+	}
+	for _, n := range root.Children {
+		place(n)
 	}
 
 	edges := map[string]*elkEdge{}
@@ -301,11 +344,15 @@ func fromELK(g *model.Graph, root *elkNode, labelSize LabelSizeFunc) (*Layout, e
 		edges[e.ID] = e
 	}
 	for i, me := range g.Edges {
+		r := Route{Edge: me}
+		if p.skip[i] {
+			l.Routes = append(l.Routes, r)
+			continue
+		}
 		e := edges[fmt.Sprintf("e%d", i)]
 		if e == nil {
 			return nil, fmt.Errorf("elk: edge %s -> %s missing from layout", me.From, me.To)
 		}
-		r := Route{Edge: me}
 		for _, s := range e.Sections {
 			r.Points = append(r.Points, s.StartPoint)
 			r.Points = append(r.Points, s.BendPoints...)
@@ -333,21 +380,6 @@ func fromELK(g *model.Graph, root *elkNode, labelSize LabelSizeFunc) (*Layout, e
 		}
 	}
 	return l, nil
-}
-
-// addElevation records a laid-out rack and the boxes of its devices.
-func (l *Layout) addElevation(g *model.Graph, c *model.Container, n *elkNode) {
-	e := Elevation{Container: c, Box: Box{X: n.X, Y: n.Y, W: n.Width, H: n.Height}}
-	l.Elevations = append(l.Elevations, e)
-	slotW := n.Width - RulerW - RailW
-	for _, d := range g.Devices {
-		if d.Container == c.ID && Mounted(g, d) {
-			b := slotBox(c, d, slotW)
-			b.X += n.X
-			b.Y += n.Y
-			l.Boxes[d.ID] = b
-		}
-	}
 }
 
 // inRack reports whether an edge joins two devices mounted in the same rack.

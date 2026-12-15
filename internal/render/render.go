@@ -39,12 +39,15 @@ func SVG(w io.Writer, g *model.Graph) error {
 	fmt.Fprintf(&b, "<title id=\"ipmd-title\">%s</title>\n", esc(title))
 	b.WriteString(`<rect width="100%" height="100%" fill="#ffffff"/>` + "\n")
 
-	// Back to front: folders, racks, then edges, then devices.
+	// Back to front: folders, racks and cards, then edges, then devices.
 	for _, gr := range l.Groups {
 		writeGroup(&b, gr)
 	}
 	for _, e := range l.Elevations {
 		writeElevation(&b, e)
+	}
+	for _, c := range l.Cards {
+		writeCard(&b, c)
 	}
 	for _, r := range l.Routes {
 		writeRoute(&b, r)
@@ -261,20 +264,72 @@ func writeElevation(b *strings.Builder, e layout.Elevation) {
 	slotX, slotW := bx.X+layout.RulerW, bx.W-layout.RulerW-layout.RailW
 	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="6" fill="#334155"/>`+"\n",
 		bx.X, bx.Y, bx.W, bx.H)
-	top, bottom := e.UnitTop(e.Container.Height), e.UnitTop(0)
-	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="#f8fafc"/>`+"\n",
-		slotX, top, slotW, bottom-top)
-	for u := 1; u <= e.Container.Height; u++ {
-		y := e.UnitTop(u)
-		if u < e.Container.Height {
+	for i, band := range e.Bands {
+		y := band.Y
+		fill := "#f8fafc"
+		if band.Free {
+			fill = "#e9eef4"
+		}
+		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>`+"\n",
+			slotX, y, slotW, band.H, fill)
+		if i > 0 {
 			fmt.Fprintf(b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#e2e8f0"/>`+"\n",
 				slotX, y, slotX+slotW, y)
 		}
+		mid := y + band.H/2
+		if band.Free {
+			// A folded run of empty units: one band, labelled with its range.
+			fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="10" text-anchor="middle" fill="#64748b">U%d–%d · %dU free</text>`+"\n",
+				slotX+slotW/2, mid+3.5, band.Bottom, band.Top, band.Top-band.Bottom+1)
+			fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="12" text-anchor="end" fill="#94a3b8">⋮</text>`+"\n",
+				slotX-9, mid+4)
+			continue
+		}
 		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="10" text-anchor="end" fill="#cbd5e1" font-variant-numeric="tabular-nums">%d</text>`+"\n",
-			slotX-7, y+layout.UnitH/2+3.5, u)
+			slotX-7, mid+3.5, band.Top)
 		// Mounting holes on the right rail.
 		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="4" height="4" rx="1" fill="#64748b"/>`+"\n",
-			slotX+slotW+3, y+layout.UnitH/2-2)
+			slotX+slotW+3, mid-2)
+	}
+}
+
+// writeCard draws the frame around the devices hosted on a rack-mounted
+// device, in the host's colour, titled with its name.
+func writeCard(b *strings.Builder, c layout.Card) {
+	_, stroke := colors(c.Host.Type)
+	bx := c.Box
+	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="10" fill="#ffffff" stroke="%s" stroke-width="1.5" stroke-dasharray="6 4"/>`+"\n",
+		bx.X, bx.Y, bx.W, bx.H, stroke)
+	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="11" font-weight="600" letter-spacing="0.06em" fill="#475569">%s`,
+		bx.X+12, bx.Y+19, esc(strings.ToUpper(truncate("on "+c.Host.Name, 22))))
+	fmt.Fprintf(b, `<tspan font-weight="400" letter-spacing="0" fill="#94a3b8">  %s</tspan></text>`+"\n", esc(guests(c.Devices)))
+}
+
+// guests counts a card's devices: "3 VMs", "2 containers" or "4 guests".
+func guests(ds []*model.Device) string {
+	kind := ""
+	for i, d := range ds {
+		if i == 0 {
+			kind = d.Type
+		} else if d.Type != kind {
+			kind = ""
+			break
+		}
+	}
+	n := len(ds)
+	switch {
+	case kind == "vm" && n == 1:
+		return "1 VM"
+	case kind == "vm":
+		return fmt.Sprintf("%d VMs", n)
+	case kind == "container" && n == 1:
+		return "1 container"
+	case kind == "container":
+		return fmt.Sprintf("%d containers", n)
+	case n == 1:
+		return "1 guest"
+	default:
+		return fmt.Sprintf("%d guests", n)
 	}
 }
 
