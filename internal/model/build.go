@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -78,7 +79,7 @@ func (b *builder) ids() {
 func (b *builder) networks() {
 	b.nets = map[string]*Network{}
 	b.prefixes = map[string]netip.Prefix{}
-	root := b.p.Path + "/_index.md"
+	root := filepath.Join(b.p.Path, "_index.md")
 	for _, n := range b.p.Networks {
 		if b.nets[n.ID] != nil {
 			b.errf(root, n.Line, "network %q is defined twice", n.ID)

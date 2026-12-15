@@ -104,12 +104,21 @@ type Rule struct {
 	Line             int
 }
 
-// DeviceTypes are the allowed values of the "type" property.
-var DeviceTypes = map[string]bool{
-	"router": true, "firewall": true, "switch": true, "server": true, "nas": true,
-	"ap": true, "vm": true, "container": true, "service": true, "pdu": true,
-	"patch-panel": true, "other": true,
+// DeviceTypeNames are the allowed values of the "type" property, in the
+// order the spec lists them.
+var DeviceTypeNames = []string{
+	"router", "firewall", "switch", "server", "nas", "ap",
+	"vm", "container", "service", "pdu", "patch-panel", "other",
 }
+
+// DeviceTypes is DeviceTypeNames as a set, for lookups.
+var DeviceTypes = func() map[string]bool {
+	m := make(map[string]bool, len(DeviceTypeNames))
+	for _, t := range DeviceTypeNames {
+		m[t] = true
+	}
+	return m
+}()
 
 // App is a well-known application's default port and protocol.
 type App struct {

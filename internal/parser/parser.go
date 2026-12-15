@@ -49,6 +49,18 @@ var DataSections = map[string]bool{
 	"interfaces": true, "links": true, "services": true, "rules": true, "networks": true,
 }
 
+// Error is a problem at a line of a file. The caller adds the file's path.
+type Error struct {
+	Line int
+	Msg  string
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Msg) }
+
+func errorf(line int, format string, args ...any) error {
+	return &Error{Line: line, Msg: fmt.Sprintf(format, args...)}
+}
+
 // Parse reads one Markdown file.
 func Parse(r io.Reader) (*Doc, error) {
 	doc := &Doc{Sections: map[string]*Section{}}
@@ -71,7 +83,7 @@ func Parse(r io.Reader) (*Doc, error) {
 	// it isn't a table (often a row cut off from its table by a blank line).
 	checkSep := func() error {
 		if needSep {
-			return fmt.Errorf("line %d: table row has no \"| --- |\" line under it; if it belongs to the table above, remove the blank line before it", tableLine)
+			return errorf(tableLine, "table row has no \"| --- |\" line under it; if it belongs to the table above, remove the blank line before it")
 		}
 		return nil
 	}
@@ -114,7 +126,7 @@ func Parse(r io.Reader) (*Doc, error) {
 				name := strings.ToLower(text)
 				if DataSections[name] {
 					if doc.Sections[name] != nil {
-						return nil, fmt.Errorf("line %d: section \"## %s\" appears twice", line, text)
+						return nil, errorf(line, "section \"## %s\" appears twice", text)
 					}
 					sec = &Section{Name: name, Line: line}
 					doc.Sections[name] = sec
@@ -131,7 +143,7 @@ func Parse(r io.Reader) (*Doc, error) {
 				inProps = true
 				key, val, ok := splitProp(bullet)
 				if !ok {
-					return nil, fmt.Errorf("line %d: property should be \"- key: value\", got %q", line, t)
+					return nil, errorf(line, "property should be \"- key: value\", got %q", t)
 				}
 				doc.Props = append(doc.Props, Prop{Key: key, Value: val, Line: line})
 				continue
@@ -167,7 +179,7 @@ func Parse(r io.Reader) (*Doc, error) {
 				continue
 			}
 			if len(cells) > len(header) {
-				return nil, fmt.Errorf("line %d: row has %d cells but the table header (line %d) has %d columns", line, len(cells), tableLine, len(header))
+				return nil, errorf(line, "row has %d cells but the table header (line %d) has %d columns", len(cells), tableLine, len(header))
 			}
 			row := Row{Cells: map[string]string{}, Line: line}
 			for i, c := range cells {

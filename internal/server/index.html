@@ -32,7 +32,9 @@
     background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px;
     color: #991b1b; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
   }
-  #viewport { position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; }
+  /* No text selection: dragging over labels would select them and start a
+     native drag of the text (the "not allowed" cursor) instead of panning. */
+  #viewport { position: relative; flex: 1; overflow: hidden; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
   #viewport.dragging { cursor: grabbing; }
   #stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   #stage svg { display: block; background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgb(15 23 42 / 0.12); }
@@ -114,6 +116,7 @@
   let drag = null;
   viewport.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    e.preventDefault(); // no selection or native drag; the pan handles it
     drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
     viewport.setPointerCapture(e.pointerId);
     viewport.classList.add("dragging");
@@ -125,6 +128,7 @@
     fitMode = false;
     apply();
   });
+  viewport.addEventListener("dragstart", (e) => e.preventDefault());
   const endDrag = () => { drag = null; viewport.classList.remove("dragging"); };
   viewport.addEventListener("pointerup", endDrag);
   viewport.addEventListener("pointercancel", endDrag);

@@ -41,13 +41,15 @@ Each `.md` file describes one device in plain Markdown: the `# H1` is its name, 
 | [[switch]] | eno1 | port2 | 10G |
 ```
 
-The full format is in [docs/spec.md](docs/spec.md). Racks and groups are drawn as boxes around their devices, VMs hang under their host, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs).
+The full format is in [docs/spec.md](docs/spec.md). Racks are drawn as rack elevations: one numbered row per unit (U1 at the bottom), each device in its own slots at its real height, and cables leaving the rack at the device they plug into. Runs of 4 or more empty units fold into one band ("U13–42 · 30U free"). The VMs and containers on a racked server are stacked in one card next to the rack, joined to the server by a single line. Devices in a rack folder without a `rack` unit sit beside the rack. The loose devices of a group (access points, printers, clients) are packed into a grid of one or two columns rather than one long row. Groups are drawn as dashed boxes around their devices, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs).
 
 ## Install
 
-Requires [Go](https://go.dev/doc/install) 1.27 or newer. 
+**Prebuilt binary:** download the archive for your OS from the [releases page](https://github.com/xandaworm/ip.md/releases), unpack it, and put `ipmd` (`ipmd.exe` on Windows) somewhere on your `PATH`.
 
-Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest` to install IP.MD
+**With Go:** requires [Go](https://go.dev/doc/install) 1.27 or newer. Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest`.
+
+Check it worked with `ipmd --version`.
 
 ## Usage
 
@@ -56,6 +58,9 @@ Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest` to install IP.MD
 
 **Save an SVG**
 `ipmd -o my-network-diagram.svg my-network`. Exclusion of `-o` results in the SVG written to stdout.
+
+**Check the files**
+`ipmd check my-network` reports every error in the files without drawing anything, and exits non-zero if there are any. It's fast enough for CI or a pre-commit hook. Add `--strict` to fail on warnings too (an IP outside its network's subnet, say).
 
 **Views**
 `--view physical` is the default setting, `--view logical` is a planned addition
@@ -83,7 +88,7 @@ go build ./cmd/ipmd
 
 ## Planned features
 
-- Physical view with devices drawn by rack unit and cables between ports (v0.1)
+- Physical view: devices drawn by rack unit (done); cables between individual ports (v0.1)
 - Logical view: networks, services, and allowed traffic between zones (v0.2)
 - Extension support
 

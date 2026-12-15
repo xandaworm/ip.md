@@ -25,6 +25,7 @@ builds:
     ldflags:
       - -s                     # strip debug info
       - -w                     # strip DWARF symbol table
+      - -X main.version={{.Version}} # what "ipmd --version" prints
 
 archives:
   - formats: [tar.gz]

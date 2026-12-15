@@ -109,3 +109,28 @@ func TestLoadEmpty(t *testing.T) {
 		t.Error("want error for a folder with no devices")
 	}
 }
+
+// Parse errors carry "path:line:" like every other error, in file order.
+func TestLoadParseErrorLocation(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "rack1/a.md", "# A\n\n- type: server\n\n## Links\n| to |\n| --- |\n| x | y |\n")
+	_, err := Load(dir)
+	want := filepath.Join(dir, "rack1", "a.md") + ":8: row has 2 cells"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestSectionErrorsInFileOrder(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "rack1/h.md", "# H\n\n- type: server\n")
+	write(t, dir, "rack1/h/s.md", "# S\n\n- type: service\n\n## Rules\n- a\n\n## Links\n- b\n\n## Interfaces\n- c\n")
+	for i := 0; i < 5; i++ {
+		_, err := Load(dir)
+		msg := err.Error()
+		r, l, n := strings.Index(msg, "## rules"), strings.Index(msg, "## links"), strings.Index(msg, "## interfaces")
+		if r < 0 || !(r < l && l < n) {
+			t.Fatalf("errors not in file order:\n%s", msg)
+		}
+	}
+}
