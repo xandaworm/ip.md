@@ -39,9 +39,12 @@ func SVG(w io.Writer, g *model.Graph) error {
 	fmt.Fprintf(&b, "<title id=\"ipmd-title\">%s</title>\n", esc(title))
 	b.WriteString(`<rect width="100%" height="100%" fill="#ffffff"/>` + "\n")
 
-	// Back to front: folders, then edges, then devices.
+	// Back to front: folders, racks, then edges, then devices.
 	for _, gr := range l.Groups {
 		writeGroup(&b, gr)
+	}
+	for _, e := range l.Elevations {
+		writeElevation(&b, e)
 	}
 	for _, r := range l.Routes {
 		writeRoute(&b, r)
@@ -50,7 +53,11 @@ func SVG(w io.Writer, g *model.Graph) error {
 		writeLabel(&b, r)
 	}
 	for _, d := range g.Devices {
-		writeNode(&b, d, l.Boxes[d.ID])
+		if layout.Mounted(g, d) {
+			writeMounted(&b, d, l.Boxes[d.ID])
+		} else {
+			writeNode(&b, d, l.Boxes[d.ID])
+		}
 	}
 
 	b.WriteString("</svg>\n")
@@ -246,3 +253,91 @@ func truncate(s string, n int) string {
 }
 
 func esc(s string) string { return html.EscapeString(s) }
+
+// writeElevation draws a rack to scale: a dark frame, one row per unit,
+// and the unit numbers down the left rail (unit 1 at the bottom).
+func writeElevation(b *strings.Builder, e layout.Elevation) {
+	bx := e.Box
+	slotX, slotW := bx.X+layout.RulerW, bx.W-layout.RulerW-layout.RailW
+	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="6" fill="#334155"/>`+"\n",
+		bx.X, bx.Y, bx.W, bx.H)
+	top, bottom := e.UnitTop(e.Container.Height), e.UnitTop(0)
+	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="#f8fafc"/>`+"\n",
+		slotX, top, slotW, bottom-top)
+	for u := 1; u <= e.Container.Height; u++ {
+		y := e.UnitTop(u)
+		if u < e.Container.Height {
+			fmt.Fprintf(b, `<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#e2e8f0"/>`+"\n",
+				slotX, y, slotX+slotW, y)
+		}
+		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="10" text-anchor="end" fill="#cbd5e1" font-variant-numeric="tabular-nums">%d</text>`+"\n",
+			slotX-7, y+layout.UnitH/2+3.5, u)
+		// Mounting holes on the right rail.
+		fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="4" height="4" rx="1" fill="#64748b"/>`+"\n",
+			slotX+slotW+3, y+layout.UnitH/2-2)
+	}
+}
+
+// writeMounted draws a device in its rack slot. A 1U device gets one line
+// (name, then address on the right); taller ones get the full details as
+// far as they fit.
+func writeMounted(b *strings.Builder, d *model.Device, box layout.Box) {
+	fill, stroke := colors(d.Type)
+	b.WriteString("<g>\n")
+	fmt.Fprintf(b, "<title>%s</title>\n", esc(fmt.Sprintf("%s\n%s · %s (%s)", d.Name, unitSpan(d), d.ID, d.Path)))
+	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="3" fill="%s" stroke="%s" stroke-width="1.5"/>`+"\n",
+		box.X, box.Y, box.W, box.H, fill, stroke)
+
+	x, right := box.X+8, box.X+box.W-8
+	ip := primaryIP(d)
+	if d.Height == 1 {
+		y := box.Y + box.H/2 + 4
+		room := box.W - 16
+		if ip != "" {
+			room -= textW(ip, 6.4) + 10
+			fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="11" text-anchor="end" fill="#475569">%s</text>`+"\n",
+				right, y, esc(ip))
+		}
+		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="12" font-weight="600" fill="#0f172a">%s</text>`+"\n",
+			x, y, esc(truncate(d.Name, int(room/7.2))))
+		b.WriteString("</g>\n")
+		return
+	}
+
+	y := box.Y + 15
+	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="12" font-weight="600" fill="#0f172a">%s</text>`+"\n",
+		x, y, esc(truncate(d.Name, int((box.W-16)/7.2))))
+	info := []string{d.Type}
+	if ip != "" {
+		info = append(info, ip)
+	}
+	y += 15
+	fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="11" fill="#475569">%s</text>`+"\n",
+		x, y, esc(truncate(strings.Join(info, " · "), 33)))
+	for i, s := range d.Services {
+		if y+14 > box.Y+box.H-4 {
+			break
+		}
+		y += 14
+		text := s.Name
+		if len(s.Ports) > 0 {
+			text += " :" + strings.Join(s.Ports, ",")
+		}
+		if left := len(d.Services) - i; y+14 > box.Y+box.H-4 && left > 1 {
+			text = fmt.Sprintf("+%d more services", left)
+		}
+		fmt.Fprintf(b, `<text x="%.1f" y="%.1f" font-size="11" fill="#334155">• %s</text>`+"\n",
+			x, y, esc(truncate(text, 31)))
+	}
+	b.WriteString("</g>\n")
+}
+
+func unitSpan(d *model.Device) string {
+	if d.Height > 1 {
+		return fmt.Sprintf("U%d-%d", d.RackUnit, d.RackUnit+d.Height-1)
+	}
+	return fmt.Sprintf("U%d", d.RackUnit)
+}
+
+// textW estimates the width of text at charW pixels per character.
+func textW(s string, charW float64) float64 { return float64(len([]rune(s))) * charW }

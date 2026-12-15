@@ -41,7 +41,7 @@ Each `.md` file describes one device in plain Markdown: the `# H1` is its name, 
 | [[switch]] | eno1 | port2 | 10G |
 ```
 
-The full format is in [docs/spec.md](docs/spec.md). Racks and groups are drawn as boxes around their devices, VMs hang under their host, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs).
+The full format is in [docs/spec.md](docs/spec.md). Racks are drawn to scale as rack elevations: one numbered row per unit (U1 at the bottom), each device in its own slots at its real height, and cables leaving the rack at the device they plug into. Devices in a rack folder without a `rack` unit, and VMs, sit beside the rack. Groups are drawn as dashed boxes around their devices, and links show their labels. Layout is done by [ELK](https://github.com/kieler/elkjs).
 
 ## Install
 
@@ -88,7 +88,7 @@ go build ./cmd/ipmd
 
 ## Planned features
 
-- Physical view with devices drawn by rack unit and cables between ports (v0.1)
+- Physical view: devices drawn by rack unit (done); cables between individual ports (v0.1)
 - Logical view: networks, services, and allowed traffic between zones (v0.2)
 - Extension support
 

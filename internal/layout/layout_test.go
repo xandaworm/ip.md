@@ -114,3 +114,47 @@ func TestCycle(t *testing.T) {
 		t.Fatalf("got %d boxes, want 3", len(l.Boxes))
 	}
 }
+
+func TestRackElevation(t *testing.T) {
+	l := compute(t, &model.Project{
+		Containers: []*model.Container{{ID: "rack1", Kind: model.Rack, Height: 12}},
+		Devices: []*model.Device{
+			{ID: "sw", Container: "rack1", RackUnit: 10, Height: 1, Links: link("sw", "srv", "out")},
+			{ID: "srv", Container: "rack1", RackUnit: 5, Height: 2},
+			{ID: "loose", Container: "rack1"}, // in the rack folder, but no unit
+			{ID: "out"},
+		},
+	})
+	if len(l.Elevations) != 1 {
+		t.Fatalf("elevations = %+v", l.Elevations)
+	}
+	e := l.Elevations[0]
+	sw, srv := l.Boxes["sw"], l.Boxes["srv"]
+	if !inside(sw, e.Box) || !inside(srv, e.Box) || inside(l.Boxes["loose"], e.Box) {
+		t.Errorf("mounted devices should be inside the elevation, others outside: %+v", l.Boxes)
+	}
+	if !(sw.Y < srv.Y) {
+		t.Errorf("U10 should be above U5: sw=%+v srv=%+v", sw, srv)
+	}
+	if math.Abs(srv.H-2*sw.H-2) > 0.01 {
+		t.Errorf("a 2U box should be twice a 1U box: %v vs %v", srv.H, sw.H)
+	}
+	if got, want := sw.Y-1, e.UnitTop(10); math.Abs(got-want) > 0.01 {
+		t.Errorf("sw top = %v, want unit 10 at %v", got, want)
+	}
+	if math.Abs(e.Box.H-(2*FrameH+12*UnitH)) > 0.01 {
+		t.Errorf("elevation height %v is not to scale", e.Box.H)
+	}
+	// Cables leave the rack at the device's own height.
+	for _, r := range l.Routes {
+		if r.Edge.From == "sw" && r.Edge.To == "out" {
+			start, mid := r.Points[0], sw.Y+sw.H/2
+			if math.Abs(start.Y-mid) > 1 || start.X < sw.X+sw.W {
+				t.Errorf("cable starts at %+v, want the rack's side at y=%v", start, mid)
+			}
+		}
+		if r.Edge.From == "sw" && r.Edge.To == "srv" && (r.LabelBox == nil || r.LabelBox.X < e.Box.X+e.Box.W) {
+			t.Errorf("in-rack label should sit beside the rack: %+v", r.LabelBox)
+		}
+	}
+}
