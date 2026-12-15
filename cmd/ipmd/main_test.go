@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -46,3 +48,32 @@ func TestDrawExamples(t *testing.T) {
 type writerCount int
 
 func (w *writerCount) Write(p []byte) (int, error) { *w++; return len(p), nil }
+
+func TestVersion(t *testing.T) {
+	for _, arg := range []string{"version", "--version", "-version"} {
+		var out strings.Builder
+		if err := run([]string{arg}, &out); err != nil || !strings.HasPrefix(out.String(), "ipmd ") {
+			t.Errorf("%s: out=%q err=%v", arg, out.String(), err)
+		}
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	for _, args := range [][]string{{}, {"a", "b"}, {"--nope", "a"}, {"check"}, {"watch"}} {
+		if err := run(args, io.Discard); !errors.Is(err, errUsage) {
+			t.Errorf("%v: err=%v, want errUsage", args, err)
+		}
+	}
+	if err := run([]string{"-h"}, io.Discard); !errors.Is(err, flag.ErrHelp) {
+		t.Errorf("-h: err=%v, want flag.ErrHelp", err)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	if err := checkCmd([]string{"--strict", "../../examples/office"}); err != nil {
+		t.Error(err)
+	}
+	if err := checkCmd([]string{t.TempDir()}); err == nil {
+		t.Error("want an error for a folder with no devices")
+	}
+}

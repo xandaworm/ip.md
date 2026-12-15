@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -47,9 +48,9 @@ type loader struct {
 	p    *model.Project
 	errs []error
 
-	byStem   map[string]*model.Device // "rack1/proxmox1" -> device
-	svcStems map[string]*model.Service
-	dirs     []string // nested folders, to check they belong to a device
+	byStem   map[string]*model.Device  // "rack1/proxmox1" -> device
+	svcStems map[*model.Service]string // service file -> its stem
+	dirs     []string                  // nested folders, to check they belong to a device
 	indexes  map[string]*parser.Doc
 }
 
@@ -62,7 +63,7 @@ func (l *loader) errf(file string, line int, format string, args ...any) {
 }
 
 func (l *loader) walk() error {
-	l.svcStems = map[string]*model.Service{}
+	l.svcStems = map[*model.Service]string{}
 	l.indexes = map[string]*parser.Doc{}
 	return filepath.WalkDir(l.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -93,8 +94,11 @@ func (l *loader) walk() error {
 			return nil
 		}
 		doc, err := parseFile(p)
-		if err != nil {
-			l.errs = append(l.errs, fmt.Errorf("%s:%w", p, err))
+		if pe := (*parser.Error)(nil); errors.As(err, &pe) {
+			l.errf(p, pe.Line, "%s", pe.Msg)
+			return nil
+		} else if err != nil {
+			l.errs = append(l.errs, fmt.Errorf("%s: %w", p, err))
 			return nil
 		}
 
@@ -117,11 +121,7 @@ func parseFile(p string) (*parser.Doc, error) {
 		return nil, err
 	}
 	defer f.Close()
-	doc, err := parser.Parse(f)
-	if err != nil {
-		return nil, fmt.Errorf(" %w", err)
-	}
-	return doc, nil
+	return parser.Parse(f)
 }
 
 func (l *loader) addContainer(name, p string) {
@@ -187,7 +187,8 @@ func (l *loader) addFile(rel, p string, doc *parser.Doc) {
 		d.Interfaces = append(d.Interfaces, model.Interface{IP: ip, Network: network, Line: propLine(doc, "ip")})
 	}
 
-	for name, sec := range doc.Sections {
+	for _, name := range sectionNames(doc) {
+		sec := doc.Sections[name]
 		switch name {
 		case "interfaces":
 			l.interfaces(d, sec)
@@ -216,10 +217,11 @@ func (l *loader) addServiceFile(stem, id, p string, doc *parser.Doc) {
 		fields[pr.Key] = pr.Value
 	}
 	l.serviceFields(s, fields)
-	for name, sec := range doc.Sections {
+	for _, name := range sectionNames(doc) {
+		sec := doc.Sections[name]
 		l.errf(p, sec.Line, "a service file can't have a ## %s section", name)
 	}
-	l.svcStems[stem] = s
+	l.svcStems[s] = stem
 	l.p.ServiceFiles = append(l.p.ServiceFiles, s)
 }
 
@@ -339,12 +341,7 @@ func (l *loader) connect() {
 		}
 	}
 	for _, s := range l.p.ServiceFiles {
-		var host *model.Device
-		for stem, sv := range l.svcStems {
-			if sv == s {
-				host = l.byStem[path.Dir(stem)]
-			}
-		}
+		host := l.byStem[path.Dir(l.svcStems[s])]
 		if host == nil {
 			l.errf(s.Path, 0, "a service file goes inside the folder of the device it runs on")
 			continue
@@ -380,7 +377,8 @@ func (l *loader) connect() {
 				c.Location = pr.Value
 			}
 		}
-		for name, sec := range doc.Sections {
+		for _, name := range sectionNames(doc) {
+			sec := doc.Sections[name]
 			l.errf(file, sec.Line, "a rack or group _index.md can't have a ## %s section", name)
 		}
 	}
@@ -408,7 +406,8 @@ func (l *loader) projectIndex(doc *parser.Doc) {
 			l.p.DefaultPolicy = v
 		}
 	}
-	for name, sec := range doc.Sections {
+	for _, name := range sectionNames(doc) {
+		sec := doc.Sections[name]
 		if name != "networks" {
 			l.errf(file, sec.Line, "the project _index.md can't have a ## %s section", name)
 			continue
@@ -472,5 +471,16 @@ func propLine(doc *parser.Doc, key string) int {
 }
 
 func typeList() string {
-	return "router, firewall, switch, server, nas, ap, vm, container, service, pdu, patch-panel, other"
+	return strings.Join(model.DeviceTypeNames, ", ")
+}
+
+// sectionNames lists a file's data sections in the order they appear, so
+// errors come out in file order instead of Go's random map order.
+func sectionNames(doc *parser.Doc) []string {
+	names := make([]string, 0, len(doc.Sections))
+	for name := range doc.Sections {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool { return doc.Sections[names[i]].Line < doc.Sections[names[j]].Line })
+	return names
 }

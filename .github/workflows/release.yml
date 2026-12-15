@@ -5,7 +5,7 @@ on:
     tags: ["v*"]        # runs when a new tag is pushed that starts with "v"
 
 
-permssions:
+permissions:
   contents: write       # to create the release and upload assets
 
 jobs:

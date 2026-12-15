@@ -45,9 +45,11 @@ The full format is in [docs/spec.md](docs/spec.md). Racks and groups are drawn a
 
 ## Install
 
-Requires [Go](https://go.dev/doc/install) 1.27 or newer. 
+**Prebuilt binary:** download the archive for your OS from the [releases page](https://github.com/xandaworm/ip.md/releases), unpack it, and put `ipmd` (`ipmd.exe` on Windows) somewhere on your `PATH`.
 
-Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest` to install IP.MD
+**With Go:** requires [Go](https://go.dev/doc/install) 1.27 or newer. Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest`.
+
+Check it worked with `ipmd --version`.
 
 ## Usage
 
@@ -56,6 +58,9 @@ Run `go install github.com/xandaworm/ip.md/cmd/ipmd@latest` to install IP.MD
 
 **Save an SVG**
 `ipmd -o my-network-diagram.svg my-network`. Exclusion of `-o` results in the SVG written to stdout.
+
+**Check the files**
+`ipmd check my-network` reports every error in the files without drawing anything, and exits non-zero if there are any. It's fast enough for CI or a pre-commit hook. Add `--strict` to fail on warnings too (an IP outside its network's subnet, say).
 
 **Views**
 `--view physical` is the default setting, `--view logical` is a planned addition

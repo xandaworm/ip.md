@@ -28,7 +28,7 @@ func TestSVG(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"<svg", "Router", "router · U3-4 · 10.0.0.1 +1", "a&lt;b", "• ssh :22",
-		"<path", "MAIN RACK", "42U · Closet", ">10G<", "stroke-dasharray", "</svg>",
+		"<path", "MAIN RACK", `role="img"`, "a&lt;b\nab (", "Network diagram", "42U · Closet", ">10G<", "stroke-dasharray", "</svg>",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("SVG is missing %q", want)

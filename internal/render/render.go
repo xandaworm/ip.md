@@ -30,8 +30,13 @@ func SVG(w io.Writer, g *model.Graph) error {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="0 0 %.0f %.0f" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">`+"\n",
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%.0f" height="%.0f" viewBox="0 0 %.0f %.0f" role="img" aria-labelledby="ipmd-title" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">`+"\n",
 		l.Width, l.Height, l.Width, l.Height)
+	title := "Network diagram"
+	if g.Project != nil && g.Project.Name != "" {
+		title += ": " + g.Project.Name
+	}
+	fmt.Fprintf(&b, "<title id=\"ipmd-title\">%s</title>\n", esc(title))
 	b.WriteString(`<rect width="100%" height="100%" fill="#ffffff"/>` + "\n")
 
 	// Back to front: folders, then edges, then devices.
@@ -143,7 +148,12 @@ func toward(a, b layout.Point, d float64) layout.Point {
 func writeNode(b *strings.Builder, d *model.Device, box layout.Box) {
 	fill, stroke := colors(d.Type)
 	b.WriteString("<g>\n")
-	fmt.Fprintf(b, "<title>%s</title>\n", esc(d.ID+" ("+d.Path+")"))
+	// The name may be cut short on the box, so the tooltip has it in full.
+	tip := d.ID + " (" + d.Path + ")"
+	if d.Name != d.ID {
+		tip = d.Name + "\n" + tip
+	}
+	fmt.Fprintf(b, "<title>%s</title>\n", esc(tip))
 	fmt.Fprintf(b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="8" fill="%s" stroke="%s" stroke-width="1.5"/>`+"\n",
 		box.X, box.Y, box.W, box.H, fill, stroke)
 

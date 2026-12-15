@@ -2,6 +2,7 @@
 /bin/
 /dist/
 *.exe
+/ipmd
 
 # editor and OS
 .vscode/

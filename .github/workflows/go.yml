@@ -24,6 +24,8 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+      - name: Staticcheck # finds bugs and dead code that vet misses
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: Vet # "Vet examines Go source code and reports suspicious constructs"
         run: go vet ./...
       - name: Test # test with the race detector to prevent data race
